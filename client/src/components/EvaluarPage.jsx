@@ -77,6 +77,7 @@ export default function EvaluarPage({ id, nav }) {
   const [iaVerificada, setIaVerificada] = useState(false)
   const [mostrarIa, setMostrarIa] = useState(false)
   const [iaError, setIaError] = useState('')
+  const [iaAdvertencias, setIaAdvertencias] = useState([])
   const [mostrarTexto, setMostrarTexto] = useState(false)
   const [arrastrando, setArrastrando] = useState(false)
   const fileRef = useRef(null)
@@ -179,10 +180,19 @@ export default function EvaluarPage({ id, nav }) {
     if (!file) return
     setError('')
     setIaError('')
+    setIaAdvertencias([])
     setExtrayendo(true)
     try {
       const res = await api.extraerDocumento(file)
-      setDocumento({ nombre: res.nombre, texto: res.texto })
+      setDocumento({
+        nombre: res.nombre,
+        texto: res.texto,
+        documentoId: res.documentoId,
+        tipo: res.tipo,
+        paginas: res.paginas || [],
+        requiereVision: Boolean(res.requiereVision),
+        visionDisponible: Boolean(res.visionDisponible)
+      })
     } catch (err) {
       setError(err.message)
     } finally {
@@ -211,13 +221,16 @@ export default function EvaluarPage({ id, nav }) {
         const cid = r.criterio_id
         let estado = r.estado || (r.cumple ? 'cumple' : 'no_cumple')
         if (!ESTADOS[estado]) estado = 'parcial'
+        const evidencias = r.evidencia || r.encontrados || null
         mapa[cid] = {
           ...mapa[cid],
           estado,
           confianza: typeof r.confianza === 'number' ? r.confianza : null,
           cobertura: r.cobertura || null,
-          encontrados: r.encontrados || null,
+          evidencia: evidencias,
+          encontrados: evidencias,
           faltantes: r.faltantes || null,
+          requiereRevision: Boolean(r.requiere_revision_humana),
           observacion: r.justificacion || mapa[cid]?.observacion || ''
         }
       }
@@ -230,9 +243,16 @@ export default function EvaluarPage({ id, nav }) {
     if (!documento) return
     setAnalizando('ia')
     setIaError('')
+    setIaAdvertencias([])
     try {
-      const { resultados } = await api.analizarConIA(documento.texto, criterios)
+      const { resultados, advertencias } = await api.analizarConIA({
+        documentoId: documento.documentoId,
+        texto: documento.texto,
+        criterios,
+        modo: 'auto'
+      })
       aplicarResultados(resultados)
+      if (Array.isArray(advertencias)) setIaAdvertencias(advertencias)
     } catch (err) {
       setIaError(err.message)
     } finally {
@@ -511,7 +531,7 @@ export default function EvaluarPage({ id, nav }) {
           <input
             ref={fileRef}
             type="file"
-            accept=".pdf,.docx,.doc"
+            accept=".pdf,.docx,.doc,.png,.jpg,.jpeg,.webp"
             onChange={(e) => procesarArchivo(e.target.files?.[0])}
             disabled={extrayendo}
             hidden
@@ -522,7 +542,7 @@ export default function EvaluarPage({ id, nav }) {
           ) : (
             <span className="dropzone-text"><strong>Arrastra</strong> tu PDF o DOCX aquí, o <strong>haz clic</strong> para seleccionar</span>
           )}
-          <small className="dropzone-hint">PDF, DOCX o DOC · máximo 20 MB</small>
+          <small className="dropzone-hint">PDF, DOCX, DOC o imagen (JPG/PNG) · máximo 20 MB</small>
         </label>
 
         {documento && (
@@ -531,7 +551,17 @@ export default function EvaluarPage({ id, nav }) {
               <span className="doc-file-icon"><IconFile /></span>
               <div className="doc-meta">
                 <strong>{documento.nombre}</strong>
-                <span>{documento.texto.length.toLocaleString('es-CO')} caracteres extraídos</span>
+                <span>
+                  {documento.texto.length.toLocaleString('es-CO')} caracteres extraídos
+                  {documento.paginas?.length ? ` · ${documento.paginas.length} página(s)` : ''}
+                </span>
+                {documento.requiereVision && (
+                  <span className={`doc-vision ${documento.visionDisponible ? 'ok' : 'warn'}`}>
+                    {documento.visionDisponible
+                      ? 'Páginas escaneadas: se leerán con visión de IA'
+                      : 'Páginas escaneadas: visión no disponible en este equipo'}
+                  </span>
+                )}
               </div>
               <button type="button" className="btn ghost sm" onClick={quitarDocumento}>Quitar</button>
             </div>
@@ -550,6 +580,13 @@ export default function EvaluarPage({ id, nav }) {
               <p className="hint">IA no configurada. Guarda una API key arriba o usa el análisis local.</p>
             )}
             {iaError && <p className="error">{iaError}</p>}
+            {iaAdvertencias.length > 0 && (
+              <div className="ia-advertencias">
+                {iaAdvertencias.map((a, i) => (
+                  <p key={i} className="hint">⚠ {a}</p>
+                ))}
+              </div>
+            )}
             {mostrarTexto && <pre className="texto-doc">{documento.texto}</pre>}
           </div>
         )}
@@ -637,12 +674,19 @@ export default function EvaluarPage({ id, nav }) {
                 )}
               </div>
 
-              {it.cobertura && (
-                <p className="eval-cobertura">
-                  Cobertura {it.cobertura}
-                  {it.encontrados?.length ? ` · Encontrado: ${it.encontrados.join(', ')}` : ''}
-                  {it.faltantes?.length ? ` · Falta: ${it.faltantes.join(', ')}` : ''}
-                </p>
+              {(it.encontrados?.length > 0 || it.faltantes?.length > 0 || it.requiereRevision || typeof it.confianza === 'number') && (
+                <div className="eval-detalle">
+                  {typeof it.confianza === 'number' && (
+                    <span className="eval-conf">Confianza {Math.round(it.confianza * 100)}%</span>
+                  )}
+                  {it.requiereRevision && <span className="eval-revision">Revisión humana</span>}
+                  {it.encontrados?.length > 0 && (
+                    <p className="eval-cobertura">Evidencia: {it.encontrados.join(' · ')}</p>
+                  )}
+                  {it.faltantes?.length > 0 && (
+                    <p className="eval-cobertura">Falta: {it.faltantes.join(', ')}</p>
+                  )}
+                </div>
               )}
 
               <textarea

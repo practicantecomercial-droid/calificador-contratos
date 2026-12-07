@@ -226,6 +226,9 @@ input[type="text"]:focus, input[type="date"]:focus, textarea:focus {
 .doc-meta { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .doc-meta strong { color: var(--brand-black); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-meta span { color: var(--muted); font-size: 0.82rem; }
+.doc-vision { margin-top: 4px; font-weight: 700; }
+.doc-vision.ok { color: var(--brand-teal-dark); }
+.doc-vision.warn { color: var(--brand-coral); }
 .doc-acciones { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
 .texto-doc {
   margin-top: 14px;
@@ -499,6 +502,27 @@ input[type="text"]:focus, input[type="date"]:focus, textarea:focus {
   border-radius: 8px;
   padding: 8px 12px;
 }
+.eval-detalle { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
+.eval-detalle .eval-cobertura { flex-basis: 100%; margin: 0; }
+.eval-conf {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--brand-azul-oscuro, #323955);
+  background: #eef1f8;
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+.eval-revision {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #8a4b00;
+  background: #fff2d6;
+  border: 1px solid #f0d39a;
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+.ia-advertencias { margin: 6px 0; }
+.ia-advertencias .hint { margin: 4px 0; }
 .obs { margin-top: 4px; }
 
 /* ── Pie de evaluación ────────────────────────────────────── */

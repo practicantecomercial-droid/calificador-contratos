@@ -1,7 +1,9 @@
 import { Router } from 'express'
 import multer from 'multer'
 import { readData, writeData, nextId } from './store.js'
-import { extraerTexto } from './extract.js'
+import { extraerDocumento } from './extract.js'
+import { guardarDocumento, obtenerDocumento } from './documentos.js'
+import { visionDisponible } from './render.js'
 import { analizarConIA, apiKeyDisponible, eliminarApiKey, guardarConfigIA, obtenerConfigIA, probarConexionIA } from './ai.js'
 import { analizarLocal } from './local.js'
 
@@ -37,8 +39,30 @@ function conteoEstados(items) {
 router.post('/extraer', upload.single('documento'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No se recibió archivo' })
-    const texto = await extraerTexto(req.file.buffer, req.file.originalname)
-    res.json({ nombre: req.file.originalname, texto })
+    const extraido = await extraerDocumento(req.file.buffer, req.file.originalname)
+    const documentoId = guardarDocumento({
+      buffer: req.file.buffer,
+      nombre: req.file.originalname,
+      texto: extraido.texto,
+      paginas: extraido.paginas,
+      tipo: extraido.tipo,
+      mime: extraido.mime
+    })
+    const paginasVision = extraido.paginas.filter((p) => p.requiereVision).length
+    res.json({
+      nombre: req.file.originalname,
+      texto: extraido.texto,
+      documentoId,
+      tipo: extraido.tipo,
+      paginas: extraido.paginas.map((p) => ({
+        numero: p.numero,
+        caracteres: p.caracteres,
+        requiereVision: p.requiereVision
+      })),
+      paginasVision,
+      requiereVision: paginasVision > 0,
+      visionDisponible: visionDisponible()
+    })
   } catch (e) {
     res.status(400).json({ error: e.message })
   }
@@ -49,7 +73,7 @@ router.get('/ia/disponible', (req, res) => {
 })
 
 router.get('/ia/config', (req, res) => {
-  res.json(obtenerConfigIA())
+  res.json({ ...obtenerConfigIA(), visionDisponible: visionDisponible() })
 })
 
 router.put('/ia/config', async (req, res) => {
@@ -89,12 +113,33 @@ router.delete('/ia/config/key', (req, res) => {
 
 router.post('/analizar', async (req, res) => {
   try {
-    const { texto, criterios } = req.body || {}
-    if (!texto || !criterios || !Array.isArray(criterios)) {
-      return res.status(400).json({ error: 'texto y criterios requeridos' })
+    const { documentoId, texto, criterios, modo } = req.body || {}
+    if (!criterios || !Array.isArray(criterios)) {
+      return res.status(400).json({ error: 'criterios requeridos' })
     }
-    const resultados = await analizarConIA(texto, criterios)
-    res.json({ resultados })
+
+    let documento
+    if (documentoId) {
+      const guardado = obtenerDocumento(documentoId)
+      if (!guardado) {
+        return res.status(404).json({ error: 'El documento expiró. Vuelve a subirlo.' })
+      }
+      documento = {
+        texto: guardado.texto,
+        buffer: guardado.buffer,
+        nombre: guardado.nombre,
+        paginas: guardado.paginas,
+        tipo: guardado.tipo,
+        mime: guardado.mime
+      }
+    } else if (typeof texto === 'string' && texto.trim()) {
+      documento = { texto, paginas: [] }
+    } else {
+      return res.status(400).json({ error: 'documentoId o texto requeridos' })
+    }
+
+    const { resultados, advertencias } = await analizarConIA(documento, criterios, { modo })
+    res.json({ resultados, advertencias })
   } catch (e) {
     res.status(500).json({ error: e.message })
   }

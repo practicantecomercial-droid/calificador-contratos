@@ -42,6 +42,6 @@ export const api = {
   guardarConfigIA: (payload) => request('/api/ia/config', { method: 'PUT', body: JSON.stringify(payload) }),
   eliminarApiKey: (proveedor) => request(`/api/ia/config/key${proveedor ? `?proveedor=${encodeURIComponent(proveedor)}` : ''}`, { method: 'DELETE' }),
   probarConexionIA: (apiKey, proveedor) => request('/api/ia/probar', { method: 'POST', body: JSON.stringify({ apiKey, proveedor }) }),
-  analizarConIA: (texto, criterios) => request('/api/analizar', { method: 'POST', body: JSON.stringify({ texto, criterios }) }),
+  analizarConIA: (payload) => request('/api/analizar', { method: 'POST', body: JSON.stringify(payload) }),
   analizarLocal: (texto, criterios) => request('/api/analizar-local', { method: 'POST', body: JSON.stringify({ texto, criterios }) })
 }
