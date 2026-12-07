@@ -25,13 +25,17 @@ export const PROVEEDORES = {
   gemini: {
     id: 'gemini',
     nombre: 'Google Gemini',
-    modeloPorDefecto: 'gemini-2.5-flash',
+    modeloPorDefecto: 'gemini-3.5-flash-lite',
     envKey: 'GEMINI_API_KEY',
     envModel: 'GEMINI_MODEL',
     campoKey: 'geminiApiKey',
     campoModel: 'geminiModel',
     prefijoClave: 'AIza...'
   }
+}
+
+const MODELOS_RETIRADOS = {
+  gemini: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite']
 }
 
 const PROVEEDOR_POR_DEFECTO = 'openai'
@@ -70,7 +74,12 @@ function leerClave(proveedor) {
 function leerModelo(proveedor) {
   const config = leerConfig()
   const meta = PROVEEDORES[proveedor]
-  return config[meta.campoModel] || process.env[meta.envModel] || meta.modeloPorDefecto
+  const guardado = config[meta.campoModel]
+  const retirados = MODELOS_RETIRADOS[proveedor] || []
+  if (guardado && retirados.includes(guardado)) return meta.modeloPorDefecto
+  const desdeEnv = process.env[meta.envModel]
+  if (desdeEnv && retirados.includes(desdeEnv)) return meta.modeloPorDefecto
+  return guardado || desdeEnv || meta.modeloPorDefecto
 }
 
 function origenClave(proveedor) {

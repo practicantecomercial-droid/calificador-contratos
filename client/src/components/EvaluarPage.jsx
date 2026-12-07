@@ -36,7 +36,7 @@ function IconFile() {
 
 const MODELOS_POR_DEFECTO = {
   openai: 'gpt-4o-mini',
-  gemini: 'gemini-2.5-flash'
+  gemini: 'gemini-3.5-flash-lite'
 }
 
 const PROVEEDORES = [
@@ -65,7 +65,7 @@ export default function EvaluarPage({ id, nav }) {
     keyMasked: '',
     origen: 'sin_configurar',
     disponibilidad: { openai: false, gemini: false },
-    modelos: { openai: 'gpt-4o-mini', gemini: 'gemini-2.5-flash' },
+    modelos: { openai: 'gpt-4o-mini', gemini: 'gemini-3.5-flash-lite' },
     claves: { openai: '', gemini: '' }
   })
   const [proveedorInput, setProveedorInput] = useState('openai')
