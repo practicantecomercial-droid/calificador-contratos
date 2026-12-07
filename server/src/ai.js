@@ -11,6 +11,35 @@ if (existsSync(envFile)) {
   process.loadEnvFile(envFile)
 }
 
+export const PROVEEDORES = {
+  openai: {
+    id: 'openai',
+    nombre: 'OpenAI',
+    modeloPorDefecto: 'gpt-4o-mini',
+    envKey: 'OPENAI_API_KEY',
+    envModel: 'OPENAI_MODEL',
+    campoKey: 'openaiApiKey',
+    campoModel: 'openaiModel',
+    prefijoClave: 'sk-...'
+  },
+  gemini: {
+    id: 'gemini',
+    nombre: 'Google Gemini',
+    modeloPorDefecto: 'gemini-2.5-flash',
+    envKey: 'GEMINI_API_KEY',
+    envModel: 'GEMINI_MODEL',
+    campoKey: 'geminiApiKey',
+    campoModel: 'geminiModel',
+    prefijoClave: 'AIza...'
+  }
+}
+
+const PROVEEDOR_POR_DEFECTO = 'openai'
+
+function proveedorValido(id) {
+  return Object.prototype.hasOwnProperty.call(PROVEEDORES, id) ? id : PROVEEDOR_POR_DEFECTO
+}
+
 function leerConfig() {
   if (!existsSync(configFile)) return {}
   try {
@@ -27,14 +56,29 @@ function escribirConfig(data) {
   writeFileSync(configFile, JSON.stringify(data, null, 2), 'utf8')
 }
 
-function obtenerApiKey() {
+function obtenerProveedor() {
   const config = leerConfig()
-  return config.openaiApiKey || process.env.OPENAI_API_KEY || ''
+  return proveedorValido(config.proveedor)
 }
 
-function obtenerModelo() {
+function leerClave(proveedor) {
   const config = leerConfig()
-  return config.openaiModel || process.env.OPENAI_MODEL || 'gpt-4o-mini'
+  const meta = PROVEEDORES[proveedor]
+  return config[meta.campoKey] || process.env[meta.envKey] || ''
+}
+
+function leerModelo(proveedor) {
+  const config = leerConfig()
+  const meta = PROVEEDORES[proveedor]
+  return config[meta.campoModel] || process.env[meta.envModel] || meta.modeloPorDefecto
+}
+
+function origenClave(proveedor) {
+  const config = leerConfig()
+  const meta = PROVEEDORES[proveedor]
+  if (config[meta.campoKey]) return 'guardada'
+  if (process.env[meta.envKey]) return 'env'
+  return 'sin_configurar'
 }
 
 function enmascararClave(clave) {
@@ -44,17 +88,32 @@ function enmascararClave(clave) {
 }
 
 export function apiKeyDisponible() {
-  return Boolean(obtenerApiKey())
+  return Boolean(leerClave(obtenerProveedor()))
 }
 
 export function obtenerConfigIA() {
-  const apiKey = obtenerApiKey()
-  const config = leerConfig()
+  const proveedor = obtenerProveedor()
+  const apiKey = leerClave(proveedor)
+
+  const disponibilidad = {}
+  const modelos = {}
+  const claves = {}
+  for (const id of Object.keys(PROVEEDORES)) {
+    disponibilidad[id] = Boolean(leerClave(id))
+    modelos[id] = leerModelo(id)
+    claves[id] = enmascararClave(leerClave(id))
+  }
+
   return {
     disponible: Boolean(apiKey),
-    modelo: obtenerModelo(),
+    proveedor,
+    proveedores: Object.values(PROVEEDORES).map((p) => ({ id: p.id, nombre: p.nombre })),
+    modelo: leerModelo(proveedor),
     keyMasked: enmascararClave(apiKey),
-    origen: config.openaiApiKey ? 'guardada' : (process.env.OPENAI_API_KEY ? 'env' : 'sin_configurar')
+    origen: origenClave(proveedor),
+    disponibilidad,
+    modelos,
+    claves
   }
 }
 
@@ -62,87 +121,123 @@ function limpiarEnvFile() {
   if (!existsSync(envFile)) return
   const raw = readFileSync(envFile, 'utf8').replace(/^\uFEFF/, '')
   const lineas = raw.split(/\r?\n/)
-  const filtradas = lineas.filter((linea) => !/^\s*OPENAI_API_KEY\s*=/.test(linea))
+  const patron = /^\s*(OPENAI_API_KEY|GEMINI_API_KEY)\s*=/
+  const filtradas = lineas.filter((linea) => !patron.test(linea))
   if (filtradas.length === lineas.length) return
   const contenido = filtradas.join('\n').replace(/\n{3,}/g, '\n\n')
   writeFileSync(envFile, contenido, 'utf8')
 }
 
-export function guardarConfigIA({ apiKey, modelo } = {}) {
+export function guardarConfigIA({ apiKey, modelo, proveedor } = {}) {
   const actual = leerConfig()
   const siguiente = { ...actual }
 
+  if (typeof proveedor === 'string' && proveedor.trim()) {
+    const id = proveedor.trim()
+    if (Object.prototype.hasOwnProperty.call(PROVEEDORES, id)) siguiente.proveedor = id
+  }
+
+  const proveedorActivo = proveedorValido(siguiente.proveedor)
+  const meta = PROVEEDORES[proveedorActivo]
+
   if (typeof modelo === 'string') {
     const modeloLimpio = modelo.trim()
-    if (modeloLimpio) siguiente.openaiModel = modeloLimpio
-    else delete siguiente.openaiModel
+    if (modeloLimpio) {
+      siguiente[meta.campoModel] = modeloLimpio
+      process.env[meta.envModel] = modeloLimpio
+    } else {
+      delete siguiente[meta.campoModel]
+      delete process.env[meta.envModel]
+    }
   }
 
   if (typeof apiKey === 'string') {
     const claveLimpia = apiKey.trim()
     if (claveLimpia) {
-      siguiente.openaiApiKey = claveLimpia
-      process.env.OPENAI_API_KEY = claveLimpia
+      siguiente[meta.campoKey] = claveLimpia
+      process.env[meta.envKey] = claveLimpia
     } else if (apiKey === '') {
-      delete siguiente.openaiApiKey
-      delete process.env.OPENAI_API_KEY
+      delete siguiente[meta.campoKey]
+      delete process.env[meta.envKey]
     }
   }
 
   escribirConfig(siguiente)
-  if (siguiente.openaiModel) process.env.OPENAI_MODEL = siguiente.openaiModel
   return obtenerConfigIA()
 }
 
-export function eliminarApiKey() {
+export function eliminarApiKey(proveedor) {
   const actual = leerConfig()
-  delete actual.openaiApiKey
+  const id = proveedorValido(proveedor || actual.proveedor)
+  const meta = PROVEEDORES[id]
+  delete actual[meta.campoKey]
   escribirConfig(actual)
-  delete process.env.OPENAI_API_KEY
+  delete process.env[meta.envKey]
   limpiarEnvFile()
   return obtenerConfigIA()
 }
 
-export async function probarConexionIA(apiKeyPrueba) {
-  const apiKey = (typeof apiKeyPrueba === 'string' && apiKeyPrueba.trim())
-    ? apiKeyPrueba.trim()
-    : obtenerApiKey()
-  if (!apiKey) {
-    return { ok: false, mensaje: 'No hay API key configurada.' }
+function mensajeError(texto, respaldo) {
+  try {
+    const data = JSON.parse(texto)
+    if (data?.error?.message) return data.error.message
+    if (data?.error?.status) return data.error.status
+  } catch {
+    if (texto) return texto.slice(0, 200)
   }
+  return respaldo
+}
 
+async function probarOpenAI(apiKey) {
   try {
     const resp = await fetch('https://api.openai.com/v1/models?limit=1', {
       headers: { Authorization: `Bearer ${apiKey}` }
     })
     if (!resp.ok) {
       const detalle = await resp.text().catch(() => '')
-      let mensaje = `OpenAI respondió ${resp.status}.`
-      try {
-        const data = JSON.parse(detalle)
-        if (data?.error?.message) mensaje = data.error.message
-      } catch {
-        if (detalle) mensaje = detalle.slice(0, 200)
-      }
-      return { ok: false, mensaje }
+      return { ok: false, mensaje: mensajeError(detalle, `OpenAI respondió ${resp.status}.`) }
     }
     const data = await resp.json().catch(() => ({}))
-    const modelo = obtenerModelo()
     const modelos = Array.isArray(data?.data) ? data.data.length : 0
-    return { ok: true, mensaje: `Conexión exitosa. Modelos visibles: ${modelos}.`, modelo }
+    return { ok: true, mensaje: `Conexión con OpenAI exitosa. Modelos visibles: ${modelos}.` }
   } catch (error) {
-    return { ok: false, mensaje: `No se pudo conectar: ${error.message}` }
+    return { ok: false, mensaje: `No se pudo conectar con OpenAI: ${error.message}` }
   }
 }
 
-export async function analizarConIA(texto, criterios) {
-  const apiKey = obtenerApiKey()
+async function probarGemini(apiKey) {
+  try {
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`)
+    if (!resp.ok) {
+      const detalle = await resp.text().catch(() => '')
+      return { ok: false, mensaje: mensajeError(detalle, `Google Gemini respondió ${resp.status}.`) }
+    }
+    const data = await resp.json().catch(() => ({}))
+    const modelos = Array.isArray(data?.models) ? data.models.length : 0
+    return { ok: true, mensaje: `Conexión con Google Gemini exitosa. Modelos visibles: ${modelos}.` }
+  } catch (error) {
+    return { ok: false, mensaje: `No se pudo conectar con Google Gemini: ${error.message}` }
+  }
+}
+
+export async function probarConexionIA(apiKeyPrueba, proveedorPrueba) {
+  const proveedor = proveedorValido(proveedorPrueba || obtenerProveedor())
+  const apiKey = (typeof apiKeyPrueba === 'string' && apiKeyPrueba.trim())
+    ? apiKeyPrueba.trim()
+    : leerClave(proveedor)
+
   if (!apiKey) {
-    throw new Error('Falta la API key de OpenAI. Configúrala en la sección de IA.')
+    return { ok: false, mensaje: `No hay API key de ${PROVEEDORES[proveedor].nombre} configurada.` }
   }
 
-  const modelo = obtenerModelo()
+  const resultado = proveedor === 'gemini'
+    ? await probarGemini(apiKey)
+    : await probarOpenAI(apiKey)
 
+  return { ...resultado, proveedor }
+}
+
+function construccionPrompt(texto, criterios) {
   const listaCriterios = criterios.map((c) => `${c.id}. ${c.texto}`).join('\n')
 
   const maxChars = 120000
@@ -153,6 +248,10 @@ export async function analizarConIA(texto, criterios) {
 
   const usuario = `Criterios a evaluar:\n${listaCriterios}\n\nDocumento del contrato:\n${textoRecortado}`
 
+  return { sistema, usuario }
+}
+
+async function analizarOpenAI(apiKey, modelo, sistema, usuario) {
   const resp = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -178,6 +277,50 @@ export async function analizarConIA(texto, criterios) {
   const data = await resp.json()
   const contenido = data.choices?.[0]?.message?.content
   if (!contenido) throw new Error('Respuesta vacía de OpenAI')
+  return contenido
+}
+
+async function analizarGemini(apiKey, modelo, sistema, usuario) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent?key=${encodeURIComponent(apiKey)}`
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: sistema }] },
+      contents: [{ role: 'user', parts: [{ text: usuario }] }],
+      generationConfig: {
+        temperature: 0,
+        responseMimeType: 'application/json'
+      }
+    })
+  })
+
+  if (!resp.ok) {
+    const err = await resp.text().catch(() => '')
+    throw new Error(`Error de Google Gemini (${resp.status}): ${err.slice(0, 300)}`)
+  }
+
+  const data = await resp.json()
+  const partes = data.candidates?.[0]?.content?.parts
+  const contenido = Array.isArray(partes) ? partes.map((p) => p.text || '').join('') : ''
+  if (!contenido) throw new Error('Respuesta vacía de Google Gemini')
+  return contenido
+}
+
+export async function analizarConIA(texto, criterios) {
+  const proveedor = obtenerProveedor()
+  const meta = PROVEEDORES[proveedor]
+  const apiKey = leerClave(proveedor)
+  if (!apiKey) {
+    throw new Error(`Falta la API key de ${meta.nombre}. Configúrala en la sección de IA.`)
+  }
+
+  const modelo = leerModelo(proveedor)
+  const { sistema, usuario } = construccionPrompt(texto, criterios)
+
+  const contenido = proveedor === 'gemini'
+    ? await analizarGemini(apiKey, modelo, sistema, usuario)
+    : await analizarOpenAI(apiKey, modelo, sistema, usuario)
 
   const parsed = JSON.parse(contenido)
   return parsed.resultados || parsed

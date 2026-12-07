@@ -34,6 +34,16 @@ function IconFile() {
   )
 }
 
+const MODELOS_POR_DEFECTO = {
+  openai: 'gpt-4o-mini',
+  gemini: 'gemini-2.5-flash'
+}
+
+const PROVEEDORES = [
+  { id: 'openai', nombre: 'OpenAI', prefijo: 'sk-...', ayuda: 'API key de platform.openai.com' },
+  { id: 'gemini', nombre: 'Google Gemini', prefijo: 'AIza...', ayuda: 'API key de Google AI Studio' }
+]
+
 export default function EvaluarPage({ id, nav }) {
   const [criterios, setCriterios] = useState([])
   const [nombre, setNombre] = useState('')
@@ -48,7 +58,17 @@ export default function EvaluarPage({ id, nav }) {
   const [extrayendo, setExtrayendo] = useState(false)
   const [analizando, setAnalizando] = useState(null)
   const [iaDisponible, setIaDisponible] = useState(true)
-  const [iaConfig, setIaConfig] = useState({ disponible: false, modelo: 'gpt-4o-mini', keyMasked: '', origen: 'sin_configurar' })
+  const [iaConfig, setIaConfig] = useState({
+    disponible: false,
+    proveedor: 'openai',
+    modelo: 'gpt-4o-mini',
+    keyMasked: '',
+    origen: 'sin_configurar',
+    disponibilidad: { openai: false, gemini: false },
+    modelos: { openai: 'gpt-4o-mini', gemini: 'gemini-2.5-flash' },
+    claves: { openai: '', gemini: '' }
+  })
+  const [proveedorInput, setProveedorInput] = useState('openai')
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [modeloInput, setModeloInput] = useState('gpt-4o-mini')
   const [guardandoIa, setGuardandoIa] = useState(false)
@@ -63,6 +83,14 @@ export default function EvaluarPage({ id, nav }) {
 
   const esEdicion = Boolean(id)
 
+  function aplicarConfigIA(cfg) {
+    setIaConfig(cfg)
+    const proveedor = cfg.proveedor || 'openai'
+    setProveedorInput(proveedor)
+    setModeloInput(cfg.modelo || cfg.modelos?.[proveedor] || MODELOS_POR_DEFECTO[proveedor] || '')
+    setIaDisponible(Boolean(cfg.disponibilidad?.[proveedor] ?? cfg.disponible))
+  }
+
   useEffect(() => {
     async function init() {
       const lista = await api.listarCriterios()
@@ -70,11 +98,8 @@ export default function EvaluarPage({ id, nav }) {
 
       api.obtenerConfigIA()
         .then((cfg) => {
-          setIaConfig(cfg)
-          const disponible = Boolean(cfg.disponible)
-          setIaDisponible(disponible)
+          aplicarConfigIA(cfg)
           setIaVerificada(false)
-          setModeloInput(cfg.modelo || 'gpt-4o-mini')
         })
         .catch(() => {
           api.iaDisponible().then((r) => {
@@ -229,16 +254,24 @@ export default function EvaluarPage({ id, nav }) {
     }
   }
 
+  function cambiarProveedor(proveedor) {
+    setProveedorInput(proveedor)
+    setApiKeyInput('')
+    setIaVerificada(false)
+    setIaEstado(null)
+    setModeloInput(iaConfig.modelos?.[proveedor] || MODELOS_POR_DEFECTO[proveedor] || '')
+    setIaDisponible(Boolean(iaConfig.disponibilidad?.[proveedor]))
+  }
+
   async function guardarApiKey() {
     setGuardandoIa(true)
     setIaEstado(null)
     setIaError('')
     try {
-      const payload = { modelo: modeloInput }
+      const payload = { modelo: modeloInput, proveedor: proveedorInput }
       if (apiKeyInput.trim()) payload.apiKey = apiKeyInput.trim()
       const cfg = await api.guardarConfigIA(payload)
-      setIaConfig(cfg)
-      setIaDisponible(Boolean(cfg.disponible))
+      aplicarConfigIA(cfg)
       if (apiKeyInput.trim()) {
         setApiKeyInput('')
         setIaVerificada(false)
@@ -261,14 +294,13 @@ export default function EvaluarPage({ id, nav }) {
     setIaEstado(null)
     try {
       const apiKeyNueva = apiKeyInput.trim()
-      const resultado = await api.probarConexionIA(apiKeyNueva || undefined)
+      const resultado = await api.probarConexionIA(apiKeyNueva || undefined, proveedorInput)
       const ok = Boolean(resultado.ok)
       if (ok) {
-        const payload = { modelo: modeloInput }
+        const payload = { modelo: modeloInput, proveedor: proveedorInput }
         if (apiKeyNueva) payload.apiKey = apiKeyNueva
         const cfg = await api.guardarConfigIA(payload)
-        setIaConfig(cfg)
-        setIaDisponible(Boolean(cfg.disponible))
+        aplicarConfigIA(cfg)
         setIaVerificada(true)
         if (apiKeyNueva) setApiKeyInput('')
         setIaEstado({ tipo: 'ok', mensaje: `${resultado.mensaje} Configuración guardada.` })
@@ -285,14 +317,13 @@ export default function EvaluarPage({ id, nav }) {
   }
 
   async function eliminarApiKey() {
-    const confirmar = window.confirm('¿Eliminar la API key guardada? Se borrará de la configuración local.')
+    const confirmar = window.confirm('¿Eliminar la API key guardada de este proveedor? Se borrará de la configuración local.')
     if (!confirmar) return
     setGuardandoIa(true)
     setIaEstado(null)
     try {
-      const cfg = await api.eliminarApiKey()
-      setIaConfig(cfg)
-      setIaDisponible(Boolean(cfg.disponible))
+      const cfg = await api.eliminarApiKey(proveedorInput)
+      aplicarConfigIA(cfg)
       setIaVerificada(false)
       setApiKeyInput('')
       setIaEstado({ tipo: 'ok', mensaje: 'API key eliminada. No queda rastro en la configuración local.' })
@@ -368,7 +399,7 @@ export default function EvaluarPage({ id, nav }) {
         >
           <span className="ia-desplegable-main">
             <span className="ia-desplegable-titulo">Configuración de IA</span>
-            <span className="ia-desplegable-sub">{iaVerificada ? 'Conexión verificada' : (iaConfig.disponible ? 'API key guardada, sin verificar' : 'Sin API key configurada')}</span>
+            <span className="ia-desplegable-sub">{proveedorMeta.nombre} · {iaVerificada ? 'Conexión verificada' : (claveGuardada ? 'API key guardada, sin verificar' : 'Sin API key configurada')}</span>
           </span>
           <span className="ia-desplegable-estado">
             <span className={`ia-status-dot ${iaVerificada ? 'ok' : 'no'}`} aria-hidden="true" />
@@ -380,8 +411,30 @@ export default function EvaluarPage({ id, nav }) {
         {mostrarIa && (
           <div id="ia-config-panel" className="ia-panel">
             <div className="ia-config-grid">
+              <label className="ia-field ia-field-span">
+                <span className="ia-field-label">Proveedor de IA</span>
+                <div className="ia-input-wrap">
+                  <span className="ia-input-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" />
+                    </svg>
+                  </span>
+                  <select
+                    className="ia-select"
+                    value={proveedorInput}
+                    onChange={(e) => cambiarProveedor(e.target.value)}
+                  >
+                    {PROVEEDORES.map((p) => (
+                      <option key={p.id} value={p.id}>{p.nombre}</option>
+                    ))}
+                  </select>
+                </div>
+                <span className="ia-field-help">Elige OpenAI o Google Gemini para el análisis con IA.</span>
+              </label>
+
               <label className="ia-field">
-                <span className="ia-field-label">API key de OpenAI</span>
+                <span className="ia-field-label">API key de {proveedorMeta.nombre}</span>
                 <div className="ia-input-wrap">
                   <span className="ia-input-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -392,12 +445,12 @@ export default function EvaluarPage({ id, nav }) {
                     type="password"
                     value={apiKeyInput}
                     onChange={(e) => { setApiKeyInput(e.target.value); setIaVerificada(false) }}
-                    placeholder={iaConfig.keyMasked ? `Guardada: ${iaConfig.keyMasked}` : 'sk-...'}
+                    placeholder={claveGuardada ? `Guardada: ${claveGuardada}` : proveedorMeta.prefijo}
                     autoComplete="off"
                     spellCheck="false"
                   />
                 </div>
-                <span className="ia-field-help">Se guarda solo en este equipo.</span>
+                <span className="ia-field-help">{proveedorMeta.ayuda}. Se guarda solo en este equipo.</span>
               </label>
               <label className="ia-field">
                 <span className="ia-field-label">Modelo</span>
@@ -412,11 +465,11 @@ export default function EvaluarPage({ id, nav }) {
                     type="text"
                     value={modeloInput}
                     onChange={(e) => setModeloInput(e.target.value)}
-                    placeholder="gpt-4o-mini"
+                    placeholder={MODELOS_POR_DEFECTO[proveedorInput] || 'modelo'}
                     spellCheck="false"
                   />
                 </div>
-                <span className="ia-field-help">Ejemplo: gpt-4o-mini</span>
+                <span className="ia-field-help">Ejemplo: {MODELOS_POR_DEFECTO[proveedorInput] || 'modelo'}</span>
               </label>
             </div>
             <div className="doc-acciones">
@@ -426,14 +479,14 @@ export default function EvaluarPage({ id, nav }) {
               <button type="button" className="btn" onClick={probarConexion} disabled={guardandoIa || probandoIa}>
                 {probandoIa ? 'Probando…' : 'Probar conexión'}
               </button>
-              {(iaConfig.disponible || iaConfig.keyMasked || apiKeyInput) && (
+              {(claveGuardada || apiKeyInput) && (
                 <button type="button" className="btn ghost" onClick={eliminarApiKey} disabled={guardandoIa || probandoIa}>
                   Eliminar API key
                 </button>
               )}
             </div>
-            {iaConfig.keyMasked && !apiKeyInput && (
-              <p className="hint">Clave actual: <code>{iaConfig.keyMasked}</code> ({iaConfig.origen}). Deja el campo vacío para conservarla.</p>
+            {claveGuardada && !apiKeyInput && (
+              <p className="hint">Clave actual: <code>{claveGuardada}</code> ({iaConfig.origen}). Deja el campo vacío para conservarla.</p>
             )}
             {iaEstado && <p className={iaEstado.tipo === 'ok' ? 'ok' : 'error'}>{iaEstado.mensaje}</p>}
           </div>
@@ -524,7 +577,10 @@ export default function EvaluarPage({ id, nav }) {
         <div className="filtros" role="tablist" aria-label="Filtrar criterios">
           {FILTROS.map((f) => {
             const count = f.key === 'todos' ? total : counts[f.key]
-            return (
+  const proveedorMeta = PROVEEDORES.find((p) => p.id === proveedorInput) || PROVEEDORES[0]
+  const claveGuardada = iaConfig.claves?.[proveedorInput] || ''
+
+  return (
               <button
                 type="button"
                 key={f.key}

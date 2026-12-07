@@ -54,10 +54,13 @@ router.get('/ia/config', (req, res) => {
 
 router.put('/ia/config', async (req, res) => {
   try {
-    const { apiKey, modelo, probar = false } = req.body || {}
-    const estado = guardarConfigIA({ apiKey, modelo })
+    const { apiKey, modelo, proveedor, probar = false } = req.body || {}
+    const estado = guardarConfigIA({ apiKey, modelo, proveedor })
     let prueba = null
-    if (probar) prueba = await probarConexionIA(typeof apiKey === 'string' && apiKey.trim() ? apiKey : undefined)
+    if (probar) {
+      const clavePrueba = typeof apiKey === 'string' && apiKey.trim() ? apiKey : undefined
+      prueba = await probarConexionIA(clavePrueba, proveedor)
+    }
     res.json({ ...estado, prueba })
   } catch (error) {
     res.status(500).json({ error: error.message })
@@ -66,8 +69,8 @@ router.put('/ia/config', async (req, res) => {
 
 router.post('/ia/probar', async (req, res) => {
   try {
-    const { apiKey } = req.body || {}
-    const resultado = await probarConexionIA(apiKey)
+    const { apiKey, proveedor } = req.body || {}
+    const resultado = await probarConexionIA(apiKey, proveedor)
     res.json(resultado)
   } catch (error) {
     res.status(500).json({ ok: false, mensaje: error.message })
@@ -76,7 +79,8 @@ router.post('/ia/probar', async (req, res) => {
 
 router.delete('/ia/config/key', (req, res) => {
   try {
-    const estado = eliminarApiKey()
+    const proveedor = req.query.proveedor || (req.body && req.body.proveedor)
+    const estado = eliminarApiKey(proveedor)
     res.json({ ...estado, eliminada: true })
   } catch (error) {
     res.status(500).json({ error: error.message })
