@@ -369,6 +369,9 @@ export default function EvaluarPage({ id, nav }) {
     }
   }
 
+  const proveedorMeta = PROVEEDORES.find((p) => p.id === proveedorInput) || PROVEEDORES[0]
+  const claveGuardada = iaConfig.claves?.[proveedorInput] || ''
+
   return (
     <div className="page page-evaluar">
       <div className="page-head">
@@ -577,10 +580,7 @@ export default function EvaluarPage({ id, nav }) {
         <div className="filtros" role="tablist" aria-label="Filtrar criterios">
           {FILTROS.map((f) => {
             const count = f.key === 'todos' ? total : counts[f.key]
-  const proveedorMeta = PROVEEDORES.find((p) => p.id === proveedorInput) || PROVEEDORES[0]
-  const claveGuardada = iaConfig.claves?.[proveedorInput] || ''
-
-  return (
+            return (
               <button
                 type="button"
                 key={f.key}
