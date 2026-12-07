@@ -260,11 +260,22 @@ export default function EvaluarPage({ id, nav }) {
     setProbandoIa(true)
     setIaEstado(null)
     try {
-      const resultado = await api.probarConexionIA(apiKeyInput.trim() || undefined)
+      const apiKeyNueva = apiKeyInput.trim()
+      const resultado = await api.probarConexionIA(apiKeyNueva || undefined)
       const ok = Boolean(resultado.ok)
-      setIaEstado({ tipo: ok ? 'ok' : 'error', mensaje: resultado.mensaje })
-      setIaVerificada(ok)
-      if (ok) setIaDisponible(true)
+      if (ok) {
+        const payload = { modelo: modeloInput }
+        if (apiKeyNueva) payload.apiKey = apiKeyNueva
+        const cfg = await api.guardarConfigIA(payload)
+        setIaConfig(cfg)
+        setIaDisponible(Boolean(cfg.disponible))
+        setIaVerificada(true)
+        if (apiKeyNueva) setApiKeyInput('')
+        setIaEstado({ tipo: 'ok', mensaje: `${resultado.mensaje} Configuración guardada.` })
+      } else {
+        setIaVerificada(false)
+        setIaEstado({ tipo: 'error', mensaje: resultado.mensaje })
+      }
     } catch (err) {
       setIaVerificada(false)
       setIaEstado({ tipo: 'error', mensaje: err.message })
