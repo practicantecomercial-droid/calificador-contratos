@@ -48,6 +48,12 @@ export default function EvaluarPage({ id, nav }) {
   const [extrayendo, setExtrayendo] = useState(false)
   const [analizando, setAnalizando] = useState(null)
   const [iaDisponible, setIaDisponible] = useState(true)
+  const [iaConfig, setIaConfig] = useState({ disponible: false, modelo: 'gpt-4o-mini', keyMasked: '', origen: 'sin_configurar' })
+  const [apiKeyInput, setApiKeyInput] = useState('')
+  const [modeloInput, setModeloInput] = useState('gpt-4o-mini')
+  const [guardandoIa, setGuardandoIa] = useState(false)
+  const [probandoIa, setProbandoIa] = useState(false)
+  const [iaEstado, setIaEstado] = useState(null)
   const [iaError, setIaError] = useState('')
   const [mostrarTexto, setMostrarTexto] = useState(false)
   const [arrastrando, setArrastrando] = useState(false)
@@ -60,7 +66,15 @@ export default function EvaluarPage({ id, nav }) {
       const lista = await api.listarCriterios()
       setCriterios(lista)
 
-      api.iaDisponible().then((r) => setIaDisponible(r.disponible)).catch(() => {})
+      api.obtenerConfigIA()
+        .then((cfg) => {
+          setIaConfig(cfg)
+          setIaDisponible(Boolean(cfg.disponible))
+          setModeloInput(cfg.modelo || 'gpt-4o-mini')
+        })
+        .catch(() => {
+          api.iaDisponible().then((r) => setIaDisponible(r.disponible)).catch(() => {})
+        })
 
       if (esEdicion) {
         const ev = await api.obtenerEvaluacion(id)
@@ -208,6 +222,57 @@ export default function EvaluarPage({ id, nav }) {
     }
   }
 
+  async function guardarApiKey() {
+    setGuardandoIa(true)
+    setIaEstado(null)
+    setIaError('')
+    try {
+      const payload = { modelo: modeloInput }
+      if (apiKeyInput.trim()) payload.apiKey = apiKeyInput.trim()
+      const cfg = await api.guardarConfigIA(payload)
+      setIaConfig(cfg)
+      setIaDisponible(Boolean(cfg.disponible))
+      if (apiKeyInput.trim()) setApiKeyInput('')
+      setIaEstado({ tipo: 'ok', mensaje: apiKeyInput.trim() ? 'API key guardada.' : 'Configuración guardada.' })
+    } catch (err) {
+      setIaEstado({ tipo: 'error', mensaje: err.message })
+    } finally {
+      setGuardandoIa(false)
+    }
+  }
+
+  async function probarConexion() {
+    setProbandoIa(true)
+    setIaEstado(null)
+    try {
+      const resultado = await api.probarConexionIA(apiKeyInput.trim() || undefined)
+      setIaEstado({ tipo: resultado.ok ? 'ok' : 'error', mensaje: resultado.mensaje })
+      if (resultado.ok) setIaDisponible(true)
+    } catch (err) {
+      setIaEstado({ tipo: 'error', mensaje: err.message })
+    } finally {
+      setProbandoIa(false)
+    }
+  }
+
+  async function eliminarApiKey() {
+    const confirmar = window.confirm('¿Eliminar la API key guardada? Se borrará de la configuración local.')
+    if (!confirmar) return
+    setGuardandoIa(true)
+    setIaEstado(null)
+    try {
+      const cfg = await api.eliminarApiKey()
+      setIaConfig(cfg)
+      setIaDisponible(Boolean(cfg.disponible))
+      setApiKeyInput('')
+      setIaEstado({ tipo: 'ok', mensaje: 'API key eliminada. No queda rastro en la configuración local.' })
+    } catch (err) {
+      setIaEstado({ tipo: 'error', mensaje: err.message })
+    } finally {
+      setGuardandoIa(false)
+    }
+  }
+
   async function guardar() {
     if (!nombre.trim()) {
       setError('Ingresa el nombre del contrato.')
@@ -265,6 +330,51 @@ export default function EvaluarPage({ id, nav }) {
 
       <div className="card">
         <div className="card-head">
+          <h3 className="card-title">Configuración de IA</h3>
+          <span className={`tag ${iaDisponible ? 'tag-ok' : ''}`}>{iaDisponible ? 'Configurada' : 'Opcional'}</span>
+        </div>
+        <div className="ia-config-grid">
+          <label>
+            API key de OpenAI
+            <input
+              type="password"
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+              placeholder={iaConfig.keyMasked ? `Guardada: ${iaConfig.keyMasked}` : 'sk-...'}
+              autoComplete="off"
+            />
+          </label>
+          <label>
+            Modelo
+            <input
+              type="text"
+              value={modeloInput}
+              onChange={(e) => setModeloInput(e.target.value)}
+              placeholder="gpt-4o-mini"
+            />
+          </label>
+        </div>
+        <div className="doc-acciones">
+          <button type="button" className="btn" onClick={guardarApiKey} disabled={guardandoIa || probandoIa}>
+            {guardandoIa ? 'Guardando…' : 'Guardar configuración'}
+          </button>
+          <button type="button" className="btn ghost" onClick={probarConexion} disabled={guardandoIa || probandoIa}>
+            {probandoIa ? 'Probando…' : 'Probar conexión'}
+          </button>
+          {(iaConfig.disponible || iaConfig.keyMasked || apiKeyInput) && (
+            <button type="button" className="btn danger" onClick={eliminarApiKey} disabled={guardandoIa || probandoIa}>
+              Eliminar API key
+            </button>
+          )}
+        </div>
+        {iaConfig.keyMasked && !apiKeyInput && (
+          <p className="hint">Clave actual: <code>{iaConfig.keyMasked}</code> ({iaConfig.origen}). Deja el campo vacío para conservarla.</p>
+        )}
+        {iaEstado && <p className={iaEstado.tipo === 'ok' ? 'ok' : 'error'}>{iaEstado.mensaje}</p>}
+      </div>
+
+      <div className="card">
+        <div className="card-head">
           <h3 className="card-title">Documento del contrato</h3>
           <span className="tag">opcional</span>
         </div>
@@ -314,7 +424,7 @@ export default function EvaluarPage({ id, nav }) {
               </button>
             </div>
             {!iaDisponible && (
-              <p className="hint">IA no configurada: agrega <code>OPENAI_API_KEY</code> en <code>server/.env</code>. Mientras tanto puedes usar el análisis local.</p>
+              <p className="hint">IA no configurada. Guarda una API key arriba o usa el análisis local.</p>
             )}
             {iaError && <p className="error">{iaError}</p>}
             {mostrarTexto && <pre className="texto-doc">{documento.texto}</pre>}

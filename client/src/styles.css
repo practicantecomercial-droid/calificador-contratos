@@ -241,6 +241,8 @@ input[type="text"]:focus, input[type="date"]:focus, textarea:focus {
   word-break: break-word;
 }
 .hint { color: var(--muted); font-size: 0.85rem; margin: 12px 0 0; }
+.ia-config-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.tag-ok { background: #e8f5f3; color: var(--brand-teal-dark); border-color: #b7ddd8; }
 
 /* ── Barra de evaluación (puntaje + filtros) ──────────────── */
 .eval-toolbar {
@@ -585,6 +587,7 @@ input[type="text"]:focus, input[type="date"]:focus, textarea:focus {
   .topbar { margin: 0 -14px 20px; padding: 12px 14px; }
   .topbar h1 { font-size: 1rem; }
   .form-grid { grid-template-columns: 1fr; }
+  .ia-config-grid { grid-template-columns: 1fr; }
   .eval-toolbar { flex-direction: column; align-items: stretch; }
   .quick-actions { justify-content: stretch; }
   .quick-actions .btn { flex: 1; }

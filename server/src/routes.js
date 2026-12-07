@@ -2,7 +2,7 @@ import { Router } from 'express'
 import multer from 'multer'
 import { readData, writeData, nextId } from './store.js'
 import { extraerTexto } from './extract.js'
-import { analizarConIA, apiKeyDisponible } from './ai.js'
+import { analizarConIA, apiKeyDisponible, eliminarApiKey, guardarConfigIA, obtenerConfigIA, probarConexionIA } from './ai.js'
 import { analizarLocal } from './local.js'
 
 const router = Router()
@@ -46,6 +46,41 @@ router.post('/extraer', upload.single('documento'), async (req, res) => {
 
 router.get('/ia/disponible', (req, res) => {
   res.json({ disponible: apiKeyDisponible() })
+})
+
+router.get('/ia/config', (req, res) => {
+  res.json(obtenerConfigIA())
+})
+
+router.put('/ia/config', async (req, res) => {
+  try {
+    const { apiKey, modelo, probar = false } = req.body || {}
+    const estado = guardarConfigIA({ apiKey, modelo })
+    let prueba = null
+    if (probar) prueba = await probarConexionIA(typeof apiKey === 'string' && apiKey.trim() ? apiKey : undefined)
+    res.json({ ...estado, prueba })
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+})
+
+router.post('/ia/probar', async (req, res) => {
+  try {
+    const { apiKey } = req.body || {}
+    const resultado = await probarConexionIA(apiKey)
+    res.json(resultado)
+  } catch (error) {
+    res.status(500).json({ ok: false, mensaje: error.message })
+  }
+})
+
+router.delete('/ia/config/key', (req, res) => {
+  try {
+    const estado = eliminarApiKey()
+    res.json({ ...estado, eliminada: true })
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
 })
 
 router.post('/analizar', async (req, res) => {

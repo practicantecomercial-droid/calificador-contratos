@@ -38,6 +38,10 @@ export const api = {
     return res.json()
   },
   iaDisponible: () => request('/api/ia/disponible'),
+  obtenerConfigIA: () => request('/api/ia/config'),
+  guardarConfigIA: (payload) => request('/api/ia/config', { method: 'PUT', body: JSON.stringify(payload) }),
+  eliminarApiKey: () => request('/api/ia/config/key', { method: 'DELETE' }),
+  probarConexionIA: (apiKey) => request('/api/ia/probar', { method: 'POST', body: JSON.stringify({ apiKey }) }),
   analizarConIA: (texto, criterios) => request('/api/analizar', { method: 'POST', body: JSON.stringify({ texto, criterios }) }),
   analizarLocal: (texto, criterios) => request('/api/analizar-local', { method: 'POST', body: JSON.stringify({ texto, criterios }) })
 }
