@@ -54,6 +54,8 @@ export default function EvaluarPage({ id, nav }) {
   const [guardandoIa, setGuardandoIa] = useState(false)
   const [probandoIa, setProbandoIa] = useState(false)
   const [iaEstado, setIaEstado] = useState(null)
+  const [iaVerificada, setIaVerificada] = useState(false)
+  const [mostrarIa, setMostrarIa] = useState(false)
   const [iaError, setIaError] = useState('')
   const [mostrarTexto, setMostrarTexto] = useState(false)
   const [arrastrando, setArrastrando] = useState(false)
@@ -69,11 +71,16 @@ export default function EvaluarPage({ id, nav }) {
       api.obtenerConfigIA()
         .then((cfg) => {
           setIaConfig(cfg)
-          setIaDisponible(Boolean(cfg.disponible))
+          const disponible = Boolean(cfg.disponible)
+          setIaDisponible(disponible)
+          setIaVerificada(false)
           setModeloInput(cfg.modelo || 'gpt-4o-mini')
         })
         .catch(() => {
-          api.iaDisponible().then((r) => setIaDisponible(r.disponible)).catch(() => {})
+          api.iaDisponible().then((r) => {
+            setIaDisponible(r.disponible)
+            setIaVerificada(false)
+          }).catch(() => {})
         })
 
       if (esEdicion) {
@@ -232,8 +239,16 @@ export default function EvaluarPage({ id, nav }) {
       const cfg = await api.guardarConfigIA(payload)
       setIaConfig(cfg)
       setIaDisponible(Boolean(cfg.disponible))
-      if (apiKeyInput.trim()) setApiKeyInput('')
-      setIaEstado({ tipo: 'ok', mensaje: apiKeyInput.trim() ? 'API key guardada.' : 'Configuración guardada.' })
+      if (apiKeyInput.trim()) {
+        setApiKeyInput('')
+        setIaVerificada(false)
+      }
+      setIaEstado({
+        tipo: 'ok',
+        mensaje: apiKeyInput.trim()
+          ? 'API key guardada. Prueba la conexión para verificarla.'
+          : 'Configuración guardada.'
+      })
     } catch (err) {
       setIaEstado({ tipo: 'error', mensaje: err.message })
     } finally {
@@ -246,9 +261,12 @@ export default function EvaluarPage({ id, nav }) {
     setIaEstado(null)
     try {
       const resultado = await api.probarConexionIA(apiKeyInput.trim() || undefined)
-      setIaEstado({ tipo: resultado.ok ? 'ok' : 'error', mensaje: resultado.mensaje })
-      if (resultado.ok) setIaDisponible(true)
+      const ok = Boolean(resultado.ok)
+      setIaEstado({ tipo: ok ? 'ok' : 'error', mensaje: resultado.mensaje })
+      setIaVerificada(ok)
+      if (ok) setIaDisponible(true)
     } catch (err) {
+      setIaVerificada(false)
       setIaEstado({ tipo: 'error', mensaje: err.message })
     } finally {
       setProbandoIa(false)
@@ -264,6 +282,7 @@ export default function EvaluarPage({ id, nav }) {
       const cfg = await api.eliminarApiKey()
       setIaConfig(cfg)
       setIaDisponible(Boolean(cfg.disponible))
+      setIaVerificada(false)
       setApiKeyInput('')
       setIaEstado({ tipo: 'ok', mensaje: 'API key eliminada. No queda rastro en la configuración local.' })
     } catch (err) {
@@ -328,49 +347,67 @@ export default function EvaluarPage({ id, nav }) {
         </label>
       </div>
 
-      <div className="card">
-        <div className="card-head">
-          <h3 className="card-title">Configuración de IA</h3>
-          <span className={`tag ${iaDisponible ? 'tag-ok' : ''}`}>{iaDisponible ? 'Configurada' : 'Opcional'}</span>
-        </div>
-        <div className="ia-config-grid">
-          <label>
-            API key de OpenAI
-            <input
-              type="password"
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder={iaConfig.keyMasked ? `Guardada: ${iaConfig.keyMasked}` : 'sk-...'}
-              autoComplete="off"
-            />
-          </label>
-          <label>
-            Modelo
-            <input
-              type="text"
-              value={modeloInput}
-              onChange={(e) => setModeloInput(e.target.value)}
-              placeholder="gpt-4o-mini"
-            />
-          </label>
-        </div>
-        <div className="doc-acciones">
-          <button type="button" className="btn" onClick={guardarApiKey} disabled={guardandoIa || probandoIa}>
-            {guardandoIa ? 'Guardando…' : 'Guardar configuración'}
-          </button>
-          <button type="button" className="btn ghost" onClick={probarConexion} disabled={guardandoIa || probandoIa}>
-            {probandoIa ? 'Probando…' : 'Probar conexión'}
-          </button>
-          {(iaConfig.disponible || iaConfig.keyMasked || apiKeyInput) && (
-            <button type="button" className="btn danger" onClick={eliminarApiKey} disabled={guardandoIa || probandoIa}>
-              Eliminar API key
-            </button>
-          )}
-        </div>
-        {iaConfig.keyMasked && !apiKeyInput && (
-          <p className="hint">Clave actual: <code>{iaConfig.keyMasked}</code> ({iaConfig.origen}). Deja el campo vacío para conservarla.</p>
+      <div className="card ia-card">
+        <button
+          type="button"
+          className="ia-desplegable"
+          onClick={() => setMostrarIa((v) => !v)}
+          aria-expanded={mostrarIa}
+          aria-controls="ia-config-panel"
+        >
+          <span className="ia-desplegable-main">
+            <span className="ia-desplegable-titulo">Configuración de IA</span>
+            <span className="ia-desplegable-sub">{iaVerificada ? 'Conexión verificada' : (iaConfig.disponible ? 'API key guardada, sin verificar' : 'Sin API key configurada')}</span>
+          </span>
+          <span className="ia-desplegable-estado">
+            <span className={`ia-status-dot ${iaVerificada ? 'ok' : 'no'}`} aria-hidden="true" />
+            <span className="ia-status-text">{iaVerificada ? 'Verificada' : 'No verificada'}</span>
+            <span className={`ia-chevron ${mostrarIa ? 'open' : ''}`} aria-hidden="true">▾</span>
+          </span>
+        </button>
+
+        {mostrarIa && (
+          <div id="ia-config-panel" className="ia-panel">
+            <div className="ia-config-grid">
+              <label>
+                API key de OpenAI
+                <input
+                  type="password"
+                  value={apiKeyInput}
+                  onChange={(e) => { setApiKeyInput(e.target.value); setIaVerificada(false) }}
+                  placeholder={iaConfig.keyMasked ? `Guardada: ${iaConfig.keyMasked}` : 'sk-...'}
+                  autoComplete="off"
+                />
+              </label>
+              <label>
+                Modelo
+                <input
+                  type="text"
+                  value={modeloInput}
+                  onChange={(e) => setModeloInput(e.target.value)}
+                  placeholder="gpt-4o-mini"
+                />
+              </label>
+            </div>
+            <div className="doc-acciones">
+              <button type="button" className="btn primary" onClick={guardarApiKey} disabled={guardandoIa || probandoIa}>
+                {guardandoIa ? 'Guardando…' : 'Guardar configuración'}
+              </button>
+              <button type="button" className="btn" onClick={probarConexion} disabled={guardandoIa || probandoIa}>
+                {probandoIa ? 'Probando…' : 'Probar conexión'}
+              </button>
+              {(iaConfig.disponible || iaConfig.keyMasked || apiKeyInput) && (
+                <button type="button" className="btn ghost" onClick={eliminarApiKey} disabled={guardandoIa || probandoIa}>
+                  Eliminar API key
+                </button>
+              )}
+            </div>
+            {iaConfig.keyMasked && !apiKeyInput && (
+              <p className="hint">Clave actual: <code>{iaConfig.keyMasked}</code> ({iaConfig.origen}). Deja el campo vacío para conservarla.</p>
+            )}
+            {iaEstado && <p className={iaEstado.tipo === 'ok' ? 'ok' : 'error'}>{iaEstado.mensaje}</p>}
+          </div>
         )}
-        {iaEstado && <p className={iaEstado.tipo === 'ok' ? 'ok' : 'error'}>{iaEstado.mensaje}</p>}
       </div>
 
       <div className="card">
