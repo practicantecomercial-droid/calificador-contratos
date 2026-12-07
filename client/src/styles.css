@@ -241,7 +241,7 @@ input[type="text"]:focus, input[type="date"]:focus, textarea:focus {
   word-break: break-word;
 }
 .hint { color: var(--muted); font-size: 0.85rem; margin: 12px 0 0; }
-.ia-config-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.ia-config-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .ia-card { padding: 0; overflow: hidden; }
 .ia-desplegable {
   width: 100%;
@@ -267,8 +267,36 @@ input[type="text"]:focus, input[type="date"]:focus, textarea:focus {
 .ia-status-dot.no { background: var(--brand-coral); box-shadow: 0 0 0 4px rgba(233, 97, 75, 0.12); }
 .ia-chevron { color: var(--muted); font-size: 1rem; transition: transform 0.15s ease; }
 .ia-chevron.open { transform: rotate(180deg); }
-.ia-panel { padding: 0 20px 20px; border-top: 1px solid var(--border); }
-.ia-panel .ia-config-grid { padding-top: 16px; }
+.ia-panel { padding: 0 20px 20px; border-top: 1px solid var(--border); background: linear-gradient(180deg, #fcfcfa 0%, #ffffff 100%); }
+.ia-panel .ia-config-grid { padding-top: 18px; }
+.ia-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ia-field-label { font-size: 0.82rem; font-weight: 800; color: var(--brand-black); letter-spacing: 0.01em; }
+.ia-input-wrap { position: relative; }
+.ia-input-icon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: #7a7a74; display: inline-flex; pointer-events: none; }
+.ia-field input[type="text"],
+.ia-field input[type="password"] {
+  width: 100%;
+  padding: 11px 14px 11px 40px;
+  height: 46px;
+  border: 1px solid #d8d7d2;
+  border-radius: var(--radius-sm);
+  font-size: 0.95rem;
+  font-family: var(--font);
+  color: var(--text);
+  background: #fbfaf7;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.ia-field input[type="text"]:focus,
+.ia-field input[type="password"]:focus {
+  outline: none;
+  border-color: var(--brand-yellow-dark);
+  box-shadow: 0 0 0 3px rgba(243, 198, 21, 0.18);
+}
+.ia-field input[type="password"] { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.86rem; letter-spacing: 0.02em; }
+.ia-field input::placeholder { color: #9a9a94; }
+.ia-field:focus-within .ia-input-icon { color: var(--brand-teal); }
+.ia-field:focus-within input { background: #fff; }
+.ia-field-help { font-size: 0.76rem; color: var(--muted); line-height: 1.4; }
 
 /* ── Barra de evaluación (puntaje + filtros) ──────────────── */
 .eval-toolbar {
