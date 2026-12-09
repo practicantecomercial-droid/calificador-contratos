@@ -1,11 +1,12 @@
 import { Router } from 'express'
 import multer from 'multer'
 import { readData, writeData, nextId } from './store.js'
-import { extraerDocumento } from './extract.js'
+import { extraerDocumento } from './extractor.js'
 import { guardarDocumento, obtenerDocumento } from './documentos.js'
 import { visionDisponible } from './render.js'
 import { analizarConIA, apiKeyDisponible, eliminarApiKey, guardarConfigIA, obtenerConfigIA, probarConexionIA } from './ai.js'
 import { analizarLocal } from './local.js'
+import { analizarConMotor, motorDisponible } from './motor.js'
 
 const router = Router()
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } })
@@ -35,7 +36,7 @@ function conteoEstados(items) {
   return { ...conteo, total, puntaje }
 }
 
-// ── Documento e IA ─────────────────────────────────────────────────────────
+// ── Documento ───────────────────────────────────────────────
 router.post('/extraer', upload.single('documento'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No se recibió archivo' })
@@ -46,7 +47,9 @@ router.post('/extraer', upload.single('documento'), async (req, res) => {
       texto: extraido.texto,
       paginas: extraido.paginas,
       tipo: extraido.tipo,
-      mime: extraido.mime
+      mime: extraido.mime,
+      campos: extraido.campos,
+      camposVacios: extraido.camposVacios
     })
     const paginasVision = extraido.paginas.filter((p) => p.requiereVision).length
     res.json({
@@ -57,11 +60,14 @@ router.post('/extraer', upload.single('documento'), async (req, res) => {
       paginas: extraido.paginas.map((p) => ({
         numero: p.numero,
         caracteres: p.caracteres,
-        requiereVision: p.requiereVision
+        requiereVision: p.requiereVision,
+        ocr: Boolean(p.ocr)
       })),
       paginasVision,
       requiereVision: paginasVision > 0,
-      visionDisponible: visionDisponible()
+      visionDisponible: visionDisponible(),
+      fuenteExtraccion: extraido.fuenteExtraccion || 'js',
+      ocrUsado: Boolean(extraido.ocrUsado)
     })
   } catch (e) {
     res.status(400).json({ error: e.message })
@@ -73,12 +79,12 @@ router.get('/ia/disponible', (req, res) => {
 })
 
 router.get('/ia/config', (req, res) => {
-  res.json({ ...obtenerConfigIA(), visionDisponible: visionDisponible() })
+  res.json({ ...obtenerConfigIA(), visionDisponible: visionDisponible(), motorDisponible: motorDisponible() })
 })
 
 router.put('/ia/config', async (req, res) => {
   try {
-    const { apiKey, modelo, proveedor, probar = false } = req.body || {}
+    const { apiKey, modelo, proveedor, probar } = req.body || {}
     const estado = guardarConfigIA({ apiKey, modelo, proveedor })
     let prueba = null
     if (probar) {
@@ -94,7 +100,8 @@ router.put('/ia/config', async (req, res) => {
 router.post('/ia/probar', async (req, res) => {
   try {
     const { apiKey, proveedor } = req.body || {}
-    const resultado = await probarConexionIA(apiKey, proveedor)
+    const clave = typeof apiKey === 'string' ? apiKey : undefined
+    const resultado = await probarConexionIA(clave, proveedor)
     res.json(resultado)
   } catch (error) {
     res.status(500).json({ ok: false, mensaje: error.message })
@@ -103,7 +110,7 @@ router.post('/ia/probar', async (req, res) => {
 
 router.delete('/ia/config/key', (req, res) => {
   try {
-    const proveedor = req.query.proveedor || (req.body && req.body.proveedor)
+    const proveedor = req.query?.proveedor
     const estado = eliminarApiKey(proveedor)
     res.json({ ...estado, eliminada: true })
   } catch (error) {
@@ -145,30 +152,66 @@ router.post('/analizar', async (req, res) => {
   }
 })
 
-router.post('/analizar-local', (req, res) => {
-  const { texto, criterios } = req.body || {}
-  if (!texto || !criterios || !Array.isArray(criterios)) {
-    return res.status(400).json({ error: 'texto y criterios requeridos' })
+router.post('/analizar-local', async (req, res) => {
+  try {
+    const { documentoId, texto, criterios } = req.body || {}
+    if (!criterios || !Array.isArray(criterios)) {
+      return res.status(400).json({ error: 'criterios requeridos' })
+    }
+
+    let documento = { texto: '', paginas: [], nombre: 'documento', formato: 'txt', campos: {}, camposVacios: [] }
+    if (documentoId) {
+      const guardado = obtenerDocumento(documentoId)
+      if (!guardado) {
+        return res.status(404).json({ error: 'El documento expiró. Vuelve a subirlo.' })
+      }
+      documento = {
+        texto: guardado.texto || '',
+        paginas: guardado.paginas || [],
+        nombre: guardado.nombre || 'documento',
+        formato: guardado.tipo || 'txt',
+        campos: guardado.campos || {},
+        camposVacios: guardado.camposVacios || []
+      }
+    } else if (typeof texto === 'string' && texto.trim()) {
+      documento = { texto, paginas: [], nombre: 'documento', formato: 'txt', campos: {}, camposVacios: [] }
+    } else {
+      return res.status(400).json({ error: 'documentoId o texto requeridos' })
+    }
+
+    if (motorDisponible()) {
+      const salida = await analizarConMotor({
+        texto: documento.texto,
+        paginas: documento.paginas,
+        nombre: documento.nombre,
+        formato: documento.formato,
+        campos: documento.campos,
+        camposVacios: documento.camposVacios,
+        criterios
+      })
+      return res.json({ ...salida, fuente: 'motor-python' })
+    }
+
+    const resultados = analizarLocal(documento.texto, criterios)
+    res.json({ resultados, fuente: 'local-js', advertencias: ['Motor Python no disponible; se usó el análisis local básico.'] })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
   }
-  const resultados = analizarLocal(texto, criterios)
-  res.json({ resultados })
 })
 
-// ── Criterios ──────────────────────────────────────────────────────────────
+// ── Criterios ───────────────────────────────────────────────
 router.get('/criterios', (req, res) => {
   const data = readData()
-  const criterios = data.criterios
-    .filter((c) => c.activo !== false)
-    .sort((a, b) => a.orden - b.orden || a.id - b.id)
-  res.json(criterios)
+  res.json(data.criterios)
 })
 
 router.post('/criterios', (req, res) => {
   const { texto } = req.body || {}
-  if (!texto || !texto.trim()) return res.status(400).json({ error: 'texto requerido' })
+  if (!texto || !texto.trim()) {
+    return res.status(400).json({ error: 'texto requerido' })
+  }
   const data = readData()
-  const orden = data.criterios.reduce((m, c) => Math.max(m, c.orden), -1) + 1
-  const criterio = { id: nextId(data.criterios), texto: texto.trim(), activo: true, orden }
+  const criterio = { id: nextId(data.criterios), texto: texto.trim() }
   data.criterios.push(criterio)
   writeData(data)
   res.status(201).json(criterio)
@@ -176,36 +219,39 @@ router.post('/criterios', (req, res) => {
 
 router.put('/criterios/:id', (req, res) => {
   const { texto } = req.body || {}
-  if (!texto || !texto.trim()) return res.status(400).json({ error: 'texto requerido' })
   const data = readData()
   const criterio = data.criterios.find((c) => c.id === Number(req.params.id))
   if (!criterio) return res.status(404).json({ error: 'no encontrado' })
+  if (!texto || !texto.trim()) return res.status(400).json({ error: 'texto requerido' })
   criterio.texto = texto.trim()
   writeData(data)
   res.json(criterio)
 })
 
-router.put('/criterios/:id/orden', (req, res) => {
-  const { orden } = req.body || {}
-  if (typeof orden !== 'number') return res.status(400).json({ error: 'orden requerido' })
-  const data = readData()
-  const criterio = data.criterios.find((c) => c.id === Number(req.params.id))
-  if (!criterio) return res.status(404).json({ error: 'no encontrado' })
-  criterio.orden = orden
-  writeData(data)
-  res.json({ ok: true })
-})
-
 router.delete('/criterios/:id', (req, res) => {
   const data = readData()
-  const criterio = data.criterios.find((c) => c.id === Number(req.params.id))
-  if (!criterio) return res.status(404).json({ error: 'no encontrado' })
-  criterio.activo = false
+  data.criterios = data.criterios.filter((c) => c.id !== Number(req.params.id))
+  for (const ev of data.evaluaciones) {
+    ev.items = ev.items.filter((it) => it.criterio_id !== Number(req.params.id))
+  }
   writeData(data)
   res.json({ ok: true })
 })
 
-// ── Evaluaciones ───────────────────────────────────────────────────────────
+router.put('/criterios/:id/mover', (req, res) => {
+  const { direccion } = req.body || {}
+  const data = readData()
+  const idx = data.criterios.findIndex((c) => c.id === Number(req.params.id))
+  if (idx === -1) return res.status(404).json({ error: 'no encontrado' })
+  const destino = direccion === 'arriba' ? idx - 1 : direccion === 'abajo' ? idx + 1 : -1
+  if (destino < 0 || destino >= data.criterios.length) return res.json({ ok: false })
+  const [item] = data.criterios.splice(idx, 1)
+  data.criterios.splice(destino, 0, item)
+  writeData(data)
+  res.json({ ok: true })
+})
+
+// ── Evaluaciones ────────────────────────────────────────────
 router.get('/evaluaciones', (req, res) => {
   const data = readData()
   const evaluaciones = data.evaluaciones
@@ -215,15 +261,10 @@ router.get('/evaluaciones', (req, res) => {
         id: e.id,
         nombre_contrato: e.nombre_contrato,
         fecha: e.fecha,
-        total: c.total,
-        cumplidos: c.cumple,
-        parciales: c.parcial,
-        no_cumple: c.no_cumple,
-        sin_evaluar: c.sin_evaluar,
-        puntaje: c.puntaje
+        ...c
       }
     })
-    .sort((a, b) => b.id - a.id)
+    .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : b.id - a.id))
   res.json(evaluaciones)
 })
 
@@ -264,7 +305,7 @@ router.put('/evaluaciones/:id', (req, res) => {
     return res.status(400).json({ error: 'nombre_contrato requerido' })
   }
   ev.nombre_contrato = nombre_contrato.trim()
-  ev.fecha = fecha
+  ev.fecha = fecha || ev.fecha
   ev.observacion_general = observacion_general
   ev.items = items.map(normalizarEstado)
   writeData(data)

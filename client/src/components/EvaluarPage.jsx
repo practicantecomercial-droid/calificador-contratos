@@ -191,7 +191,9 @@ export default function EvaluarPage({ id, nav }) {
         tipo: res.tipo,
         paginas: res.paginas || [],
         requiereVision: Boolean(res.requiereVision),
-        visionDisponible: Boolean(res.visionDisponible)
+        visionDisponible: Boolean(res.visionDisponible),
+        fuenteExtraccion: res.fuenteExtraccion || 'js',
+        ocrUsado: Boolean(res.ocrUsado)
       })
     } catch (err) {
       setError(err.message)
@@ -264,9 +266,18 @@ export default function EvaluarPage({ id, nav }) {
     if (!documento) return
     setAnalizando('local')
     setIaError('')
+    setIaAdvertencias([])
     try {
-      const { resultados } = await api.analizarLocal(documento.texto, criterios)
+      const { resultados, advertencias, fuente } = await api.analizarLocal({
+        documentoId: documento.documentoId,
+        texto: documento.texto,
+        criterios
+      })
       aplicarResultados(resultados)
+      const avisos = Array.isArray(advertencias) ? [...advertencias] : []
+      if (fuente === 'motor-python') avisos.unshift('Análisis realizado con el motor de reglas (25 criterios GC).')
+      if (fuente === 'local-js') avisos.unshift('Análisis local básico (sin motor Python).')
+      setIaAdvertencias(avisos)
     } catch (err) {
       setIaError(err.message)
     } finally {
@@ -554,6 +565,8 @@ export default function EvaluarPage({ id, nav }) {
                 <span>
                   {documento.texto.length.toLocaleString('es-CO')} caracteres extraídos
                   {documento.paginas?.length ? ` · ${documento.paginas.length} página(s)` : ''}
+                  {documento.fuenteExtraccion === 'python' ? ' · lector Python/OCR' : ''}
+                  {documento.ocrUsado ? ' · OCR aplicado' : ''}
                 </span>
                 {documento.requiereVision && (
                   <span className={`doc-vision ${documento.visionDisponible ? 'ok' : 'warn'}`}>

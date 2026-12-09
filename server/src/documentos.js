@@ -16,7 +16,7 @@ function limpiarExpirados() {
   }
 }
 
-export function guardarDocumento({ buffer, nombre, texto, paginas = [], tipo, mime }) {
+export function guardarDocumento({ buffer, nombre, texto, paginas = [], tipo, mime, campos = {}, camposVacios = [] }) {
   limpiarExpirados()
   const id = randomUUID()
   cache.set(id, {
@@ -27,6 +27,8 @@ export function guardarDocumento({ buffer, nombre, texto, paginas = [], tipo, mi
     paginas,
     tipo,
     mime,
+    campos,
+    camposVacios,
     creado: Date.now()
   })
   return id
