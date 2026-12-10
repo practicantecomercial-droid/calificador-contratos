@@ -133,12 +133,12 @@ export default function EvaluarPage({ id, nav }) {
   }, [id])
 
   function setEstado(criterioId, estado) {
-    setItems((prev) => ({ ...prev, [criterioId]: { ...prev[criterioId], estado } }))
+    setItems((prev) => ({ ...prev, [criterioId]: { ...prev[criterioId], estado, estadoDetalle: null } }))
     setGuardado(null)
   }
 
   function limpiarEstado(criterioId) {
-    setItems((prev) => ({ ...prev, [criterioId]: { ...prev[criterioId], estado: null } }))
+    setItems((prev) => ({ ...prev, [criterioId]: { ...prev[criterioId], estado: null, estadoDetalle: null } }))
     setGuardado(null)
   }
 
@@ -227,6 +227,7 @@ export default function EvaluarPage({ id, nav }) {
         mapa[cid] = {
           ...mapa[cid],
           estado,
+          estadoDetalle: r.estado_detalle || null,
           confianza: typeof r.confianza === 'number' ? r.confianza : null,
           cobertura: r.cobertura || null,
           evidencia: evidencias,
@@ -700,12 +701,16 @@ export default function EvaluarPage({ id, nav }) {
                 )}
               </div>
 
-              {(it.encontrados?.length > 0 || it.faltantes?.length > 0 || it.requiereRevision || typeof it.confianza === 'number') && (
+              {(it.encontrados?.length > 0 || it.faltantes?.length > 0 || it.requiereRevision || it.estadoDetalle || typeof it.confianza === 'number') && (
                 <div className="eval-detalle">
                   {typeof it.confianza === 'number' && (
                     <span className="eval-conf">Confianza {Math.round(it.confianza * 100)}%</span>
                   )}
-                  {it.requiereRevision && <span className="eval-revision">Revisión humana</span>}
+                  {it.estadoDetalle === 'no_identificado' && <span className="eval-revision">No identificado</span>}
+                  {it.estadoDetalle === 'no_aplica' && <span className="eval-revision">No aplica</span>}
+                  {it.requiereRevision && !['no_identificado', 'no_aplica'].includes(it.estadoDetalle) && (
+                    <span className="eval-revision">Revisión humana</span>
+                  )}
                   {it.encontrados?.length > 0 && (
                     <p className="eval-cobertura">Evidencia: {it.encontrados.join(' · ')}</p>
                   )}

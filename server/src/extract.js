@@ -1,7 +1,8 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import mammoth from 'mammoth'
+import { UMBRAL_VISION, normalizarTextoExtraido, requiereVision } from './texto.js'
 
-export const UMBRAL_VISION = 40
+export { UMBRAL_VISION }
 
 const MIME_IMAGEN = {
   '.png': 'image/png',
@@ -29,16 +30,17 @@ async function extraerPdf(buffer) {
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i)
     const content = await page.getTextContent()
-    const texto = content.items
-      .map((it) => (typeof it.str === 'string' ? it.str : ''))
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim()
+    const texto = normalizarTextoExtraido(
+      content.items
+        .map((it) => (typeof it.str === 'string' ? it.str : ''))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+    )
     paginas.push({
       numero: i,
       texto,
       caracteres: texto.length,
-      requiereVision: texto.length < UMBRAL_VISION
+      requiereVision: requiereVision(texto)
     })
     if (texto) textoTotal += texto + '\n'
   }
@@ -47,7 +49,7 @@ async function extraerPdf(buffer) {
 
 async function extraerWord(buffer) {
   const result = await mammoth.extractRawText({ buffer })
-  const texto = (result.value || '').replace(/\s+/g, ' ').trim()
+  const texto = normalizarTextoExtraido((result.value || '').replace(/\s+/g, ' '))
   return {
     texto,
     paginas: [{ numero: 1, texto, caracteres: texto.length, requiereVision: false }],

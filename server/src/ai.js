@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CONFIG } from './criterios-config.js'
 import { rasterizarPdf, visionDisponible } from './render.js'
+import { normalizarTextoExtraido } from './texto.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const envFile = join(__dirname, '..', '.env')
@@ -294,6 +295,107 @@ function subrequisitosDe(criterio) {
   return cfg.subItems.map((s) => s.nombre).filter(Boolean)
 }
 
+function configDe(criterio) {
+  return CONFIG[criterio.id] ?? CONFIG[criterio.criterio_id] ?? null
+}
+
+function describirSubItem(sub) {
+  const partes = [sub.nombre]
+  if (sub.patron?.tipo === 'porcentaje') partes.push(`(requiere ~${sub.patron.valor}%)`)
+  else if (sub.patron?.tipo === 'plazo') partes.push(`(requiere ~${sub.patron.valor} ${sub.patron.unidad})`)
+  return partes.join(' ')
+}
+
+const CAMPOS_CONTEXTO = [
+  'tipo contrato',
+  'valor contrato',
+  'estado',
+  'fecha inicio',
+  'fecha terminacion',
+  'proyecto',
+  'contratista',
+  'nit/cc',
+  'forma de pago',
+  'descripcion',
+  'observaciones'
+]
+
+function valorCampo(campo) {
+  if (campo === null || campo === undefined) return ''
+  if (typeof campo === 'string') return campo.trim()
+  if (typeof campo === 'object' && typeof campo.valor === 'string') return campo.valor.trim()
+  return ''
+}
+
+export function contextoDocumento(documento) {
+  const lineas = []
+  const vistos = new Set()
+  const campos = documento?.campos
+  if (campos && typeof campos === 'object') {
+    for (const clave of CAMPOS_CONTEXTO) {
+      const valor = valorCampo(campos[clave])
+      if (valor) {
+        lineas.push(`${clave}: ${valor.slice(0, 300)}`)
+        vistos.add(clave)
+      }
+    }
+  }
+  const texto = documento?.texto || ''
+  if (!vistos.has('valor contrato')) {
+    const valor = texto.match(/Valor\s*(?:del\s*)?Contrato\s*:?\s*\$?\s*([\d.,]+)/i)
+    if (valor) lineas.push(`valor contrato: ${valor[1]}`)
+  }
+  const numero = texto.match(/CONTRATO\s+NO\.?\s*([0-9A-Za-z-]+)/i)
+  if (numero) lineas.push(`número de contrato: ${numero[1]}`)
+  return lineas.join('\n')
+}
+
+function construirPromptLote(criterios, texto, contexto) {
+  const bloques = criterios
+    .map((c) => {
+      const cfg = configDe(c)
+      const subs = cfg?.subItems ?? []
+      const lista = subs.length
+        ? subs.map((s) => `  - ${describirSubItem(s)}`).join('\n')
+        : '  - (sin desglose definido; evalúa el criterio completo)'
+      const minimo = cfg?.minimo ? `\nMínimo para CUMPLE: ${cfg.minimo} de ${subs.length} sub-requisitos.` : ''
+      return `Criterio ${c.id}: ${cfg?.nombre || c.texto}\nSub-requisitos:\n${lista}${minimo}`
+    })
+    .join('\n\n')
+
+  const sistema = `Eres un auditor experto en contratos de obra y carpintería (Interdoors). Evalúas un contrato contra criterios de gestión documental con rigor y evidencia literal.
+
+Estados posibles (elige exactamente uno):
+- "cumple": el documento evidencia de forma explícita lo esencial del criterio (hay cita textual que lo respalde).
+- "parcial": hay evidencia incompleta, ambigua o falta algún sub-requisito relevante.
+- "no_cumple": el documento contradice el requisito, o el requisito aplica y no hay ninguna evidencia.
+- "no_identificado": el documento no aporta información sobre el requisito y este podría constar en otro documento o evidencia externa.
+- "no_aplica": el requisito no aplica a este contrato (por ejemplo, cláusulas de instalación en un contrato de solo suministro).
+
+Reglas obligatorias:
+1. Usa SOLO la información del documento y del contexto entregados. No inventes ni supongas.
+2. "evidencia" debe contener fragmentos literales cortos (máx. 30 palabras cada uno). Si no hay, deja [].
+3. "faltantes" lista los sub-requisitos que no se evidenciaron.
+4. "confianza" es un número entre 0 y 1.
+5. Marca "requiere_revision_humana": true si hay ambigüedad, contradicción o evidencia insuficiente.
+6. No confundas etiquetas contables (por ejemplo "% Ret Garantías", "Ret Anticipo") con cláusulas de póliza, garantía o forma de pago.
+7. Prefiere "no_identificado" cuando el tema simplemente no aparece; usa "no_cumple" solo si el requisito aplica y el documento contradice o falta lo exigido.
+8. Usa "no_aplica" cuando el contexto indique que el criterio no corresponde al tipo de contrato.
+9. Si se evidencian al menos el mínimo de sub-requisitos indicado, tiende a "cumple"; si falta algún sub-requisito relevante, usa "parcial".
+10. Responde SOLO con el JSON del esquema indicado, sin texto adicional.
+
+Ejemplos (formato de decisión):
+- Cumple: cita "Anticipo del 40% y saldo del 60% contra entrega" para forma de pago.
+- Parcial: aparece solo "Anticipo 40%" sin el saldo 60%.
+- No cumple: el contrato exige "pago contra entrega" e indica "no se otorga anticipo" cuando el criterio exige anticipo.
+- No identificado: el documento no menciona pólizas.
+- No aplica: criterio de instalación en un contrato que solo es de suministro.`
+
+  const bloqueContexto = contexto && contexto.trim() ? contexto.trim() : '(no disponible)'
+  const usuario = `CONTEXTO DEL CONTRATO:\n${bloqueContexto}\n\nCRITERIOS A EVALUAR:\n${bloques}\n\nDOCUMENTO DEL CONTRATO:\n${texto}`
+  return { sistema, usuario }
+}
+
 const ESQUEMA_EVALUACION = {
   type: 'object',
   additionalProperties: false,
@@ -307,7 +409,7 @@ const ESQUEMA_EVALUACION = {
         required: ['criterio_id', 'estado', 'confianza', 'evidencia', 'faltantes', 'justificacion', 'requiere_revision_humana'],
         properties: {
           criterio_id: { type: 'integer' },
-          estado: { type: 'string', enum: ['cumple', 'parcial', 'no_cumple'] },
+          estado: { type: 'string', enum: ['cumple', 'parcial', 'no_cumple', 'no_identificado', 'no_aplica'] },
           confianza: { type: 'number' },
           evidencia: { type: 'array', items: { type: 'string' } },
           faltantes: { type: 'array', items: { type: 'string' } },
@@ -482,40 +584,9 @@ async function solicitarJSON(proveedor, apiKey, modelo, payload) {
   return parsearJSON(contenido)
 }
 
-function construirPromptLote(criterios, texto) {
-  const bloques = criterios
-    .map((c) => {
-      const subs = subrequisitosDe(c)
-      const lista = subs.length
-        ? subs.map((s) => `  - ${s}`).join('\n')
-        : '  - (sin desglose definido; evalúa el criterio completo)'
-      return `Criterio ${c.id}: ${c.texto}\nSub-requisitos:\n${lista}`
-    })
-    .join('\n\n')
-
-  const sistema = `Eres un auditor experto en contratos de obra y carpintería (Interdoors). Evalúas un contrato contra criterios de gestión documental con rigor y evidencia literal.
-
-Para CADA criterio y sus sub-requisitos decide un estado:
-- "cumple": el documento evidencia de forma explícita lo esencial del criterio (hay cita textual que lo respalde).
-- "parcial": hay evidencia incompleta, ambigua o falta algún sub-requisito relevante.
-- "no_cumple": no hay evidencia en el documento o la evidencia contradice el requisito.
-
-Reglas obligatorias:
-1. Usa SOLO la información del documento. No inventes ni supongas.
-2. "evidencia" debe contener fragmentos literales cortos (máx. 30 palabras cada uno). Si no hay, deja [].
-3. "faltantes" lista los sub-requisitos que no se evidenciaron.
-4. "confianza" es un número entre 0 y 1.
-5. Marca "requiere_revision_humana": true si hay ambigüedad, contradicción o evidencia insuficiente.
-6. No confundas etiquetas contables (por ejemplo "% Ret Garantías", "Ret Anticipo") con cláusulas de póliza, garantía o forma de pago.
-7. Si el documento no menciona el tema, el estado es "no_cumple" y la justificación debe indicar que no se evidencia.
-8. Responde SOLO con el JSON del esquema indicado, sin texto adicional.`
-
-  const usuario = `CRITERIOS A EVALUAR:\n${bloques}\n\nDOCUMENTO DEL CONTRATO:\n${texto}`
-  return { sistema, usuario }
-}
 
 function textoDocumentoRecortado(documento) {
-  const texto = (documento.texto || '').trim()
+  const texto = normalizarTextoExtraido(documento.texto || '')
   if (texto.length <= MAX_CHARS_TEXTO) return texto
   return texto.slice(0, MAX_CHARS_TEXTO) + '\n…[documento recortado]'
 }
@@ -571,22 +642,31 @@ function combinarTexto(documento, transcripciones) {
   return texto
 }
 
+const ESTADOS_IA = ['cumple', 'parcial', 'no_cumple', 'no_identificado', 'no_aplica']
+
+function estadoWeb(estado) {
+  if (estado === 'cumple') return 'cumple'
+  if (estado === 'no_cumple') return 'no_cumple'
+  return 'parcial'
+}
+
 function normalizarResultado(it) {
   let estado = it?.estado
-  if (!['cumple', 'parcial', 'no_cumple'].includes(estado)) {
+  if (!ESTADOS_IA.includes(estado)) {
     estado = it?.cumple === true ? 'cumple' : it?.cumple === false ? 'no_cumple' : 'parcial'
   }
   let confianza = typeof it?.confianza === 'number' ? it.confianza : null
   if (confianza !== null) confianza = Math.max(0, Math.min(1, confianza))
   return {
     criterio_id: Number(it?.criterio_id),
-    estado,
+    estado: estadoWeb(estado),
+    estado_detalle: estado,
     cumple: estado === 'cumple',
     confianza,
     evidencia: Array.isArray(it?.evidencia) ? it.evidencia.filter(Boolean) : [],
     faltantes: Array.isArray(it?.faltantes) ? it.faltantes.filter(Boolean) : [],
     justificacion: typeof it?.justificacion === 'string' ? it.justificacion : '',
-    requiere_revision_humana: Boolean(it?.requiere_revision_humana)
+    requiere_revision_humana: Boolean(it?.requiere_revision_humana) || estado === 'no_identificado' || estado === 'no_aplica'
   }
 }
 
@@ -594,6 +674,7 @@ function resultadoFaltante(criterio) {
   return {
     criterio_id: Number(criterio.id),
     estado: 'parcial',
+    estado_detalle: 'no_identificado',
     cumple: false,
     confianza: 0,
     evidencia: [],
@@ -637,9 +718,10 @@ export async function analizarConIA(documento, criterios, { modo } = {}) {
   }
 
   const resultados = []
+  const contexto = contextoDocumento(documento)
   for (let i = 0; i < criterios.length; i += LOTE_CRITERIOS) {
     const lote = criterios.slice(i, i + LOTE_CRITERIOS)
-    const { sistema, usuario } = construirPromptLote(lote, texto)
+    const { sistema, usuario } = construirPromptLote(lote, texto, contexto)
     const data = await solicitarJSON(proveedor, apiKey, modelo, { sistema, usuario, schema: ESQUEMA_EVALUACION })
     const devueltos = Array.isArray(data?.resultados) ? data.resultados : []
     const porId = new Map()

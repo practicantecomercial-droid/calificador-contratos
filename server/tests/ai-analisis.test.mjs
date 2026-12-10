@@ -10,7 +10,7 @@ const envOriginal = {
 process.env.OPENAI_API_KEY = 'fake-openai'
 process.env.GEMINI_API_KEY = 'fake-gemini'
 
-const { analizarConIA } = await import('../src/ai.js')
+const { analizarConIA, contextoDocumento } = await import('../src/ai.js')
 
 let llamadas = []
 
@@ -142,4 +142,92 @@ test('reintenta automáticamente ante un 503 transitorio', async () => {
   assert.equal(intentos, 2)
   assert.equal(resultados.length, 1)
   assert.equal(resultados[0].estado, 'cumple')
+})
+
+test('el prompt describe 5 estados, sub-requisitos y contexto del contrato', async () => {
+  globalThis.fetch = respuestaMock
+  await analizarConIA(
+    {
+      texto: 'CONTRATO NO. 2780477\nValor Contrato: 17.746.429',
+      paginas: [],
+      campos: { 'tipo contrato': 'SUMINISTRO DE MATERIALES', 'valor contrato': '17.746.429' }
+    },
+    criteriosDe(1)
+  )
+  const texto = JSON.stringify(llamadas[0].body)
+  assert.match(texto, /no_identificado/)
+  assert.match(texto, /no_aplica/)
+  assert.match(texto, /CONTEXTO DEL CONTRATO/)
+  assert.match(texto, /SUMINISTRO DE MATERIALES/)
+  assert.match(texto, /m[ií]nimo/i)
+})
+
+test('mapea no_identificado a parcial con detalle y revisión humana', async () => {
+  globalThis.fetch = async (url, options) => {
+    const item = {
+      criterio_id: 1,
+      estado: 'no_identificado',
+      confianza: 0.4,
+      evidencia: [],
+      faltantes: ['Forma de pago'],
+      justificacion: 'No consta en el contrato.',
+      requiere_revision_humana: false
+    }
+    const payload = String(url).includes('generativelanguage')
+      ? { candidates: [{ content: { parts: [{ text: JSON.stringify({ resultados: [item] }) }] } }] }
+      : { choices: [{ message: { content: JSON.stringify({ resultados: [item] }) } }] }
+    llamadas.push({ url, body: JSON.parse(options.body) })
+    return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) }
+  }
+  const { resultados } = await analizarConIA({ texto: 'documento', paginas: [] }, criteriosDe(1))
+  assert.equal(resultados[0].estado, 'parcial')
+  assert.equal(resultados[0].estado_detalle, 'no_identificado')
+  assert.equal(resultados[0].cumple, false)
+  assert.equal(resultados[0].requiere_revision_humana, true)
+})
+
+test('mapea no_aplica a parcial con detalle y revisión humana', async () => {
+  globalThis.fetch = async (url, options) => {
+    const item = {
+      criterio_id: 1,
+      estado: 'no_aplica',
+      confianza: 0.9,
+      evidencia: [],
+      faltantes: [],
+      justificacion: 'No aplica a un contrato de solo suministro.',
+      requiere_revision_humana: false
+    }
+    const payload = String(url).includes('generativelanguage')
+      ? { candidates: [{ content: { parts: [{ text: JSON.stringify({ resultados: [item] }) }] } }] }
+      : { choices: [{ message: { content: JSON.stringify({ resultados: [item] }) } }] }
+    llamadas.push({ url, body: JSON.parse(options.body) })
+    return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) }
+  }
+  const { resultados } = await analizarConIA({ texto: 'documento', paginas: [] }, criteriosDe(1))
+  assert.equal(resultados[0].estado, 'parcial')
+  assert.equal(resultados[0].estado_detalle, 'no_aplica')
+  assert.equal(resultados[0].requiere_revision_humana, true)
+})
+
+test('infiere el número de contrato desde el texto cuando no hay campos', async () => {
+  globalThis.fetch = respuestaMock
+  await analizarConIA({ texto: 'CONTRATO NO. 2780477\ncontenido', paginas: [] }, criteriosDe(1))
+  const texto = JSON.stringify(llamadas[0].body)
+  assert.match(texto, /2780477/)
+})
+
+test('contextoDocumento lee el valor de los campos en formato ERP', () => {
+  const contexto = contextoDocumento({
+    texto: 'CONTRATO NO. 2780477',
+    campos: {
+      'tipo contrato': { etiqueta: 'Tipo Contrato', valor: 'SUMINISTRO DE MATERIALES', vacio: false },
+      'valor contrato': { etiqueta: 'Valor Contrato', valor: '17.746.429', vacio: false },
+      'forma de pago': { etiqueta: 'Forma de Pago', valor: '', vacio: true }
+    }
+  })
+  assert.match(contexto, /tipo contrato: SUMINISTRO DE MATERIALES/)
+  assert.match(contexto, /valor contrato: 17\.746\.429/)
+  assert.match(contexto, /número de contrato: 2780477/)
+  assert.doesNotMatch(contexto, /\[object Object\]/)
+  assert.doesNotMatch(contexto, /forma de pago:/)
 })

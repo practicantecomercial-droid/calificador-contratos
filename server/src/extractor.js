@@ -5,6 +5,7 @@ import { extname, join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { extraerDocumento as extraerJs } from './extract.js'
+import { normalizarTextoExtraido, requiereVision } from './texto.js'
 
 const execFileAsync = promisify(execFile)
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -51,14 +52,17 @@ export async function extraerConPython(buffer, nombreArchivo) {
     if (data?.error) return null
     const paginas = Array.isArray(data.paginas) ? data.paginas : []
     return {
-      texto: data.texto || '',
-      paginas: paginas.map((p, i) => ({
-        numero: p.pagina || i + 1,
-        texto: p.texto || '',
-        caracteres: typeof p.caracteres === 'number' ? p.caracteres : (p.texto || '').length,
-        requiereVision: (typeof p.caracteres === 'number' ? p.caracteres : (p.texto || '').length) < 40,
-        ocr: Boolean(p.ocr)
-      })),
+      texto: normalizarTextoExtraido(data.texto || ''),
+      paginas: paginas.map((p, i) => {
+        const textoPagina = normalizarTextoExtraido(p.texto || '')
+        return {
+          numero: p.pagina || i + 1,
+          texto: textoPagina,
+          caracteres: textoPagina.length,
+          requiereVision: requiereVision(textoPagina),
+          ocr: Boolean(p.ocr)
+        }
+      }),
       tipo: data.formato || ext.replace('.', ''),
       mime: undefined,
       campos: data.campos && typeof data.campos === 'object' ? data.campos : {},

@@ -137,7 +137,9 @@ router.post('/analizar', async (req, res) => {
         nombre: guardado.nombre,
         paginas: guardado.paginas,
         tipo: guardado.tipo,
-        mime: guardado.mime
+        mime: guardado.mime,
+        campos: guardado.campos || {},
+        camposVacios: guardado.camposVacios || []
       }
     } else if (typeof texto === 'string' && texto.trim()) {
       documento = { texto, paginas: [] }
