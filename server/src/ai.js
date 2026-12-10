@@ -199,9 +199,28 @@ function mensajeError(texto, respaldo) {
   return respaldo
 }
 
+const ESTADOS_REINTENTABLES = new Set([429, 500, 502, 503, 504])
+
+async function fetchConReintentos(url, options, { intentos = 3, esperaMs = 900 } = {}) {
+  let ultimoError = null
+  for (let i = 0; i < intentos; i += 1) {
+    try {
+      const resp = await fetch(url, options)
+      if (!ESTADOS_REINTENTABLES.has(resp.status) || i === intentos - 1) return resp
+      await resp.text().catch(() => '')
+    } catch (error) {
+      ultimoError = error
+      if (i === intentos - 1) throw error
+    }
+    await new Promise((resolve) => setTimeout(resolve, esperaMs * (i + 1)))
+  }
+  if (ultimoError) throw ultimoError
+  return fetch(url, options)
+}
+
 async function probarOpenAI(apiKey) {
   try {
-    const resp = await fetch('https://api.openai.com/v1/models?limit=1', {
+    const resp = await fetchConReintentos('https://api.openai.com/v1/models?limit=1', {
       headers: { Authorization: `Bearer ${apiKey}` }
     })
     if (!resp.ok) {
@@ -218,7 +237,7 @@ async function probarOpenAI(apiKey) {
 
 async function probarGemini(apiKey) {
   try {
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`)
+    const resp = await fetchConReintentos(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`)
     if (!resp.ok) {
       const detalle = await resp.text().catch(() => '')
       return { ok: false, mensaje: mensajeError(detalle, `Google Gemini respondió ${resp.status}.`) }
@@ -395,7 +414,7 @@ async function llamarOpenAI(apiKey, modelo, { sistema, usuario, imagenes = [], s
   }
 
   async function enviar(body) {
-    return fetch('https://api.openai.com/v1/chat/completions', {
+    return fetchConReintentos('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify(body)
@@ -434,7 +453,7 @@ async function llamarGemini(apiKey, modelo, { sistema, usuario, imagenes = [], s
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent?key=${encodeURIComponent(apiKey)}`
   async function enviar(body) {
-    return fetch(url, {
+    return fetchConReintentos(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)

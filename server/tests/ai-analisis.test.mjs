@@ -123,3 +123,23 @@ test('usa salida JSON estructurada según el proveedor', async () => {
     assert.equal(body.temperature, 0)
   }
 })
+
+test('reintenta automáticamente ante un 503 transitorio', async () => {
+  let intentos = 0
+  globalThis.fetch = async (url, options) => {
+    intentos += 1
+    if (intentos === 1) {
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({}),
+        text: async () => '{"error":{"message":"high demand","status":"UNAVAILABLE"}}'
+      }
+    }
+    return respuestaMock(url, options)
+  }
+  const { resultados } = await analizarConIA({ texto: 'documento de prueba', paginas: [] }, criteriosDe(1))
+  assert.equal(intentos, 2)
+  assert.equal(resultados.length, 1)
+  assert.equal(resultados[0].estado, 'cumple')
+})

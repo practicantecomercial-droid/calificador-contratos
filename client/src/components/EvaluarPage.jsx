@@ -325,19 +325,32 @@ export default function EvaluarPage({ id, nav }) {
     setIaEstado(null)
     try {
       const apiKeyNueva = apiKeyInput.trim()
-      const resultado = await api.probarConexionIA(apiKeyNueva || undefined, proveedorInput)
+      let guardada = false
+      if (apiKeyNueva) {
+        const cfg = await api.guardarConfigIA({
+          apiKey: apiKeyNueva,
+          modelo: modeloInput,
+          proveedor: proveedorInput
+        })
+        aplicarConfigIA(cfg)
+        setApiKeyInput('')
+        guardada = true
+      }
+      const resultado = await api.probarConexionIA(undefined, proveedorInput)
       const ok = Boolean(resultado.ok)
       if (ok) {
-        const payload = { modelo: modeloInput, proveedor: proveedorInput }
-        if (apiKeyNueva) payload.apiKey = apiKeyNueva
-        const cfg = await api.guardarConfigIA(payload)
+        const cfg = await api.guardarConfigIA({ modelo: modeloInput, proveedor: proveedorInput })
         aplicarConfigIA(cfg)
         setIaVerificada(true)
-        if (apiKeyNueva) setApiKeyInput('')
         setIaEstado({ tipo: 'ok', mensaje: `${resultado.mensaje} Configuración guardada.` })
       } else {
         setIaVerificada(false)
-        setIaEstado({ tipo: 'error', mensaje: resultado.mensaje })
+        setIaEstado({
+          tipo: 'error',
+          mensaje: guardada
+            ? `${resultado.mensaje} La API key quedó guardada; puedes reintentar la conexión más tarde.`
+            : resultado.mensaje
+        })
       }
     } catch (err) {
       setIaVerificada(false)
